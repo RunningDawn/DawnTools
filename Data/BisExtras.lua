@@ -3,6 +3,9 @@
 -- Only what may be bought or made: no raid or reputation enchants, no world buffs (Forever has none in raids).
 -- items = { { item number, group: one of each group is taken } }
 -- enchants = { { spell number, slot: Back, Chest, Wrist, Hands, Feet, Weapon (any), Weapon2h, Shield } }
+-- kits = { item number }: what is put on gear for good and no profession makes (the arcanums a libram is turned
+--   in for). Offered on BiS > Simulate only; what each goes on is read from its "Use:" line. A number this
+--   server has no such item for is passed over.
 local _, DT = ...
 DT.BisExtras = {
 	items = {
@@ -29,5 +32,10 @@ DT.BisExtras = {
 		{ 23799, "Weapon" }, { 23800, "Weapon" }, { 22749, "Weapon" }, { 22750, "Weapon" }, { 23804, "Weapon" }, { 23803, "Weapon" }, -- Strength, Agility, Spell Power, Healing Power, Mighty Intellect, Mighty Spirit
 		{ 20035, "Weapon2h" }, { 20036, "Weapon2h" }, -- Major Spirit, Major Intellect
 		{ 20017, "Shield" }, { 20016, "Shield" }, -- Greater Stamina, Superior Spirit
+	},
+	kits = {
+		11622, 11642, 11643, 11644, -- Lesser Arcanum of Rumination, Constitution, Tenacity, Resilience
+		11645, 11646, 11647, 11648, 11649, -- Lesser Arcanum of Voracity (one for each attribute)
+		18329, 18330, 18331, -- Arcanum of Rapidity, Focus, Protection
 	},
 }

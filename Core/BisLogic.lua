@@ -139,29 +139,50 @@ end
 -- ponytail: health counts as Stamina, ten to one; a proc (Crusader) counts nothing.
 local PRIMARY = { strength = "str", agility = "agi", stamina = "sta", intellect = "int", spirit = "spi" }
 local EXTRA = {
-	{ "armor[%a ,]* by " .. NUM, "armor" }, { "%+" .. NUM .. " armor", "armor" }, { NUM .. " additional armor", "armor" },
-	{ "maximum health by " .. NUM, "hp" }, { "%+" .. NUM .. " health", "hp" },
-	{ "critical hit by " .. NUM .. "%%", "crit" }, { "healing[%a ]* by up to " .. NUM, "heal" }, { "spell damage by up to " .. NUM, "sp" },
+	{ "armor[%a ,]* by " .. NUM, "armor" }, { "%+" .. NUM .. " armor", "armor" }, { NUM .. " additional armor", "armor" }, { "adds " .. NUM .. " armor", "armor" },
+	{ "maximum health by " .. NUM, "hp" }, { "%+" .. NUM .. " health", "hp" }, { "adds " .. NUM .. " health", "hp" }, { "adds " .. NUM .. " hit points", "hp" },
+	{ "critical hit by " .. NUM .. "%%", "crit" }, { NUM .. "%% critical strike chance", "crit" },
+	{ "healing[%a ]* by up to " .. NUM, "heal" }, { "up to " .. NUM .. " points of healing", "heal" },
+	{ "spell damage by up to " .. NUM, "sp" }, { "damage[%a ]* by up to " .. NUM, "sp" }, { "up to " .. NUM .. " points of damage", "sp" }, { "up to " .. NUM .. " damage to spells", "sp" },
+	-- (one "spell power": damage and healing both, as on an item)
+	{ NUM .. " to spell power", "sp", "heal" }, { NUM .. " spell power", "sp", "heal" }, { NUM .. " to your healing and damage", "sp", "heal" },
 	{ NUM .. " mana per 5 sec", "mp5" }, { NUM .. " mana every 5", "mp5" }, { "mana regen[%a ]* by " .. NUM, "mp5" },
+	{ "%+" .. NUM .. " defense", "def" }, { "defense skill of the wearer is increased by " .. NUM, "def" },
+	{ NUM .. "%% dodge", "dodge" }, { NUM .. "%% chance to dodge", "dodge" }, { NUM .. "%% chance to block", "block" },
+	{ NUM .. "%% haste", "haste" }, { NUM .. "%% attack and casting speed", "haste" },
+	schools = { "arcane", "fire", "frost", "nature", "shadow", "holy" },
 }
 function BL.UseStats(lines)
 	local s, rest = {}, {}
 	for _, line in ipairs(lines or {}) do
 		line = type(line) == "string" and line:lower():gsub("^use: ", "") or ""
+		line = line:gsub("piece of chest armor", "chest piece") -- (the armor an enchant goes on is not armor it gives)
 		if not line:find("for %d+ sec") then
 			rest[#rest + 1] = line
 			for a, n, b, c in line:gmatch("((%d+) (%a+) and (%a+))") do -- ("25 stamina and spirit")
 				for _, w in ipairs({ b, c }) do if PRIMARY[w] then s[PRIMARY[w]] = (s[PRIMARY[w]] or 0) + tonumber(n) end end
 				line = line:gsub(a:gsub("%p", "%%%0"), "", 1)
 			end
-			local all = line:match("all stats by " .. NUM)
+			local all = line:match("all stats by " .. NUM) or line:match(NUM .. " to all stats")
 			for name, word in pairs(PRIMARY) do
-				local n = all or line:match(name .. " by " .. NUM) or line:match("%+?" .. NUM .. " " .. name)
+				-- ("Strength by 9", "the Stamina of the wearer by 4", "Stamina value by 5", "+7 Agility", "add 9 to intellect")
+				local n = all or line:match(name .. "[%a' ]- by " .. NUM) or line:match("%+?" .. NUM .. " " .. name) or line:match(NUM .. " to " .. name)
 				if n then s[word] = (s[word] or 0) + tonumber(n) end
 			end
+			-- Each stat once a line, by the first of its patterns that fits; a line may give several (a kit: Stamina
+			-- and armor). The damage of one school is that school's, not all spells'.
+			local done = {}
+			for _, school in ipairs(EXTRA.schools) do
+				local n = line:match(school .. " damage by up to " .. NUM) or line:match("up to " .. NUM .. " additional " .. school .. " damage")
+				if n then s["sp_" .. school], done.sp = (s["sp_" .. school] or 0) + tonumber(n), true end
+			end
 			for _, e in ipairs(EXTRA) do
-				local n = line:match(e[1])
-				if n then s[e[2]] = (s[e[2]] or 0) + tonumber(n) break end
+				local n = not done[e[2]] and line:match(e[1])
+				if n then
+					done[e[2]] = true
+					s[e[2]] = (s[e[2]] or 0) + tonumber(n)
+					if e[3] and not done[e[3]] then done[e[3]], s[e[3]] = true, (s[e[3]] or 0) + tonumber(n) end
+				end
 			end
 		end
 	end
@@ -169,6 +190,7 @@ function BL.UseStats(lines)
 	for word, n in pairs(BL.Stats(nil, rest)) do
 		if not s[word] and word ~= "armor" and word ~= "mp5" then s[word] = n end
 	end
+	s.scrit = s.scrit or s.crit -- (Forever: one crit for melee, ranged and spells alike)
 	return s
 end
 

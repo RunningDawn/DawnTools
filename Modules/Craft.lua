@@ -433,6 +433,13 @@ function Craft.SpellLink(spell, name)
 	return ok and type(link) == "string" and link or ("|cffffd000|Henchant:%d|h[%s]|h|r"):format(spell, name or ("recipe " .. spell))
 end
 
+-- what an enchantment goes on, by its name ("Enchant Bracer - Minor Health": "Bracer"); nil for another name.
+-- (Forever: many an enchanter's recipe makes an item that is used on the gear: named the same way, a word
+-- before it or not)
+function Craft.EnchantSlot(name)
+	return type(name) == "string" and name:match("Enchant (.-) %- ") or nil
+end
+
 -- the kind of thing an item is ("Armor", "Weapon", "Consumable"...), as the game names it
 local function KindOf(item)
 	local instant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
@@ -497,7 +504,7 @@ local function NewView(prof)
 			local src = scroll and F and F.Source(scroll) or nil
 			local where = scroll and F and F.WhereText(scroll, src) or not scroll and (GREY .. "trainer|r") or ""
 			local shown = name or ("item " .. made)
-			all[#all + 1] = { spell = spell, id = made, name = shown, nameL = shown:lower(), kind = prof.camp and (LINE_NAMES[r[1]] or "Other") or made and KindOf(made) or "Enchantments", known = known,
+			all[#all + 1] = { spell = spell, id = made, name = shown, nameL = shown:lower(), kind = prof.camp and (LINE_NAMES[r[1]] or "Other") or Craft.EnchantSlot(name) or made and KindOf(made) or "Enchantments", known = known,
 				makers = makers, profit = p, have = Craft.Have(p), scroll = scroll, src = src, scrollName = scroll and ItemName(scroll) or nil,
 				(icon and ("|T%s:14|t "):format(icon) or "") .. color .. shown .. "|r" .. (r[8] > 1 and (GREY .. " x%g|r"):format(r[8]) or ""),
 				("|cffff8040%s|r |cffffff00%d|r |cff40c040%d|r |cff808080%d|r"):format(r[2] > 0 and r[2] or "?", r[3], r[4], r[5]),

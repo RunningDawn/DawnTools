@@ -869,17 +869,24 @@ end
 -- false: the game never answered (ASKS times, GAP seconds apart): left out.
 local extras, extraAsks, extraAt = {}, {}, {}
 B.extraWait = {} -- [item or spell number] = true while asked of the game (see the events at the bottom)
-local function ExtraOf(id, spell)
-	local key = (spell and "s" or "i") .. id
-	if extras[key] ~= nil then return extras[key] end
-	if extraAt[key] and Now() - extraAt[key] < GAP then return nil end
-	if (extraAsks[key] or 0) >= ASKS then extras[key] = false return false end
-	extraAsks[key], extraAt[key], B.extraWait[id] = (extraAsks[key] or 0) + 1, Now(), true
+-- a spell's or an item's name and text as the game has them now (asked for where it has not: nil, nil)
+function B.ReadExtra(id, spell)
 	local name, lines
 	if spell then
 		local ok, n = pcall(function() return C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id) or GetSpellInfo and (GetSpellInfo(id)) end)
 		local ok2, text = pcall(function() return C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(id) or GetSpellDescription and GetSpellDescription(id) end)
 		name, lines = ok and n or nil, ok2 and type(text) == "string" and text ~= "" and { text } or nil
+		-- (a spell the game gives no description for, an enchant of Forever's own: the longest line of its tooltip)
+		if name and not lines and C_TooltipInfo and C_TooltipInfo.GetSpellByID then
+			local ok3, data = pcall(C_TooltipInfo.GetSpellByID, id)
+			local long
+			for i, line in ipairs(ok3 and type(data) == "table" and type(data.lines) == "table" and data.lines or {}) do
+				if TooltipUtil and TooltipUtil.SurfaceArgs then pcall(TooltipUtil.SurfaceArgs, line) end
+				local left = line.leftText
+				if i > 1 and type(left) == "string" and not (issecretvalue and issecretvalue(left)) and #left > #(long or "") then long = left end
+			end
+			lines = long and { long } or nil
+		end
 		if not lines and C_Spell and C_Spell.RequestLoadSpellData then pcall(C_Spell.RequestLoadSpellData, id) end
 	else
 		local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
@@ -887,6 +894,15 @@ local function ExtraOf(id, spell)
 		lines = name and Lines(id)
 		if not lines and C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
 	end
+	return name, lines
+end
+local function ExtraOf(id, spell)
+	local key = (spell and "s" or "i") .. id
+	if extras[key] ~= nil then return extras[key] end
+	if extraAt[key] and Now() - extraAt[key] < GAP then return nil end
+	if (extraAsks[key] or 0) >= ASKS then extras[key] = false return false end
+	extraAsks[key], extraAt[key], B.extraWait[id] = (extraAsks[key] or 0) + 1, Now(), true
+	local name, lines = B.ReadExtra(id, spell)
 	if not (name and lines) then return nil end -- (the game's answer comes as an event: see the bottom)
 	B.extraWait[id] = nil
 	extras[key] = { id = id, spell = spell, name = name, s = BL.UseStats(lines) }
@@ -2149,7 +2165,7 @@ end
 
 -- the steady colour of each kind of source (as World > Finds colours its kinds)
 local KIND = { Owned = "40ff40", Quest = "ffd100", Dungeon = "ff8040", Raid = "ff5060", Crafted = "40c0ff", Vendor = "e0c080", ["World Drop"] = "c080ff", Equipped = "888888" }
-local ROW, GREY, BELOW = 18, "|cff888888", 4 -- (BELOW: how many worse items stand under the worn one)
+local ROW, GREY, BELOW = 18, "|cff888888", 9 -- (BELOW: how many worse items stand under the worn one)
 
 -- a line of the right side, made when the window has room for it: a note, or an item in the columns of the list
 local function Line(f)
@@ -2711,56 +2727,479 @@ function B.CheckText(s)
 	return table.concat(lines, "\n")
 end
 
--- Simulate: the set made of the items locked (Gear: right-click an item of a slot's list), and nothing else: what
--- it gives in all, against what I wear, its score for the spec and how it stands to the caps. A slot with no lock
--- is empty. Two rings and two trinkets: a lock each (Ring 1 and Ring 2 are slots of their own).
--- ponytail: a text, like Check; locking is done on Gear. Enchants and consumables are not in it, as in every score.
-function B.SimText(s)
-	local locks, gear, n = B.Locks(), {}, 0
-	local lines = { "|cffffd100The set of your locked items|r  |cff888888Lock an item on Gear: click a slot, then right-click an item of its list (each ring and each trinket slot takes one). A slot with no lock counts as empty here.|r", " " }
-	for r, row in ipairs(ROWS) do
-		local id = locks[r]
-		local it = id and B.Item(id)
-		if it then
-			n = n + 1
-			BL.Add(gear, StatsAt(it, r))
-			lines[#lines + 1] = ("|cffaaaaaa%s|r  %s  |cff888888%s|r"):format(row[1], Name(id), B.StatText(StatsAt(it, r)))
-		else
-			lines[#lines + 1] = ("|cffaaaaaa%s|r  |cff666666%s|r"):format(row[1], id and "not loaded yet" or "nothing locked")
+-- (in a block of its own: the file is at the limit of names it may have)
+do
+-- Simulate: the set made of the items locked (Gear: right-click an item of a slot's list), and nothing else: a
+-- line for each slot (what is locked, the enchant or kit chosen for it, where it is from, what it gives), then
+-- what it gives in all, its set bonuses, what else its items do, against what I wear, its score for the spec and
+-- how it stands to the caps. A slot with no lock is empty. Two rings and two trinkets: a lock each.
+--
+-- Before each item a mark: worn (a green tick), mine but not worn: bags or bank as Inventory last saw them (a blue
+-- dot), not mine yet (a red cross). used counts what a mark was given for already: the same ring locked twice
+-- is worn twice only if I wear two. (Not seen on Forever that it has these three pictures.)
+local MARK = { worn = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12|t", owned = "|TInterface\\COMMON\\Indicator-Gray:12:12:0:0:16:16:0:16:0:16:70:150:255|t", none = "|TInterface\\RaidFrame\\ReadyCheck-NotReady:12|t" }
+B.MARK = MARK
+function B.SimMark(s, id, used)
+	if s.foreign then return "", false end -- (another class looked at: nothing of it is mine)
+	local worn = 0
+	for _, w in pairs(s.cur or {}) do worn = worn + (w == id and 1 or 0) end
+	used[id] = (used[id] or 0) + 1
+	local key = used[id] <= worn and "worn" or used[id] <= ((s.have or {})[id] or 0) and "owned" or "none"
+	return MARK[key] .. " ", key ~= "none"
+end
+
+-- An enchant or a kit, by its key ("s<spell>": an enchanting recipe, "i<item>": something made that is put on
+-- gear for good, an armor kit): { key, id, spell, name, text, s }; nil while the game has not told of it; false
+-- for an item with no "Use:" line. What it gives is read from its words, as the Extras view reads them
+-- (BL.UseStats): one that gives no stat (a proc, a scope's damage) counts nothing and is listed as it is worded.
+-- One the game does not answer for is given up on (false): a spell it has no name for at once (this server has no
+-- such spell), anything else six seconds after it was first asked for; an enchant with a name but no text is then
+-- listed by its name alone, and counts nothing.
+local mods, modAsked = {}, {}
+local ONUSE = ITEM_SPELL_TRIGGER_ONUSE or "Use:"
+local function ModOf(key)
+	if mods[key] ~= nil then return mods[key] end
+	local spell, id = key:sub(1, 1) == "s", tonumber(key:sub(2))
+	if not id then return false end
+	-- What the game told once is kept in the saved file for good: these do not change, and are not asked again.
+	-- (An item the game did not answer for in time is not kept: asked again next session.)
+	local kept = B.db.modText
+	if not kept then kept = {}; B.db.modText = kept end
+	if kept[key] ~= nil then
+		local k = kept[key]
+		mods[key] = k and { key = key, id = id, spell = spell, name = k[1], text = k[2], s = k[2] ~= "" and BL.UseStats({ k[2] }) or {} } or false
+		return mods[key]
+	end
+	local name, lines = B.ReadExtra(id, spell)
+	if not (name and lines) then
+		modAsked[key] = modAsked[key] or Now()
+		if spell and not name then mods[key] = false
+		elseif Now() - modAsked[key] > 6 then
+			mods[key] = spell and { key = key, id = id, spell = true, name = name, text = "", s = {} } or false
+			if spell then kept[key] = { name, "" } end
+		end
+		return mods[key]
+	end
+	local text = spell and lines[1] or nil
+	for _, line in ipairs(spell and {} or lines) do
+		if line:sub(1, #ONUSE) == ONUSE then
+			text = line:sub(#ONUSE + 1):gsub("^%s+", "")
+			break
 		end
 	end
-	if n == 0 then
-		lines[#lines + 1] = " "
+	mods[key] = text and { key = key, id = id, spell = spell, name = name, text = text, s = BL.UseStats({ text }) } or false
+	kept[key] = text and { name, text } or false
+	return mods[key]
+end
+B.ModOf = ModOf
+
+-- What one goes on, as slot words (Head, Back, Wrist, ..., Weapon, Weapon2h, Shield, Ranged): an enchant by its
+-- name ("Enchant Bracer - ..."; the ones of Data/BisExtras.lua by the slot written there), a kit by the words
+-- of its "Use:" line, which has to begin "Permanently" or "Attaches". nil: nothing that is put on gear.
+-- ponytail: English words. Another language's client finds the enchants of BisExtras only.
+local WORDS = { kits = { [164] = true, [165] = true, [197] = true, [202] = true, [333] = true }, name = { Necklace = "Neck", Cloak = "Back", Bracer = "Wrist", Bracers = "Wrist", Gloves = "Hands", Boots = "Feet", ["2H Weapon"] = "Weapon2h" },
+	kit = { { "chest", "Chest" }, { "leg", "Legs" }, { "hands", "Hands" }, { "gloves", "Hands" }, { "feet", "Feet" }, { "boots", "Feet" },
+	{ "head", "Head" }, { "shoulder", "Shoulder" }, { "cloak", "Back" }, { "bracer", "Wrist" }, { "shield", "Shield" },
+	{ "two%-handed", "Weapon2h" }, { "bow or gun", "Ranged" }, { "scope", "Ranged" }, { "weapon", "Weapon" },
+		{ "neck", "Neck" }, { "amulet", "Neck" }, { "%f[%a]rings?%f[%A]", "Ring" }, { "waist", "Waist" }, { "%f[%a]belt", "Waist" }, { "wrist", "Wrist" }, { "helm", "Head" }, { "trinket", "Trinket" } } }
+local function ModOn(m)
+	local on = {}
+	if m.spell then
+		if not WORDS.byHand then
+			WORDS.byHand = {}
+			for _, e in ipairs((DT.BisExtras or {}).enchants or {}) do WORDS.byHand[e[1]] = e[2] end
+		end
+		local word = WORDS.byHand[m.id] or m.name:match("^Enchant (.-) %- ")
+		if word then on[WORDS.name[word] or word] = true end
+	else
+		-- (an enchanter's item, named as an enchant is: by its name)
+		local word = m.name:match("Enchant (.-) %- ")
+		if word then return { [WORDS.name[word] or word] = true } end
+		local low = m.text:lower()
+		if not (low:find("^permanently") or low:find("^attaches")) then return nil end
+		for _, k in ipairs(WORDS.kit) do
+			if low:find(k[1]) then on[k[2]] = true end
+		end
+	end
+	return next(on) and on or nil
+end
+-- the slot words of a row, wearing an item: a two-hander takes what a weapon takes and what only it takes
+local function RowWords(r, it)
+	local title = ROWS[r][1]
+	if title == "Main hand" or title == "Off hand" then
+		local loc = it.loc
+		if loc == "INVTYPE_SHIELD" then return { Shield = true } end
+		if loc == "INVTYPE_HOLDABLE" then return { ["Off-Hand"] = true } end -- (Forever: "Enchant Off-Hand - ...")
+		if loc == "INVTYPE_2HWEAPON" then return { Weapon = true, Weapon2h = true } end
+		if loc == "INVTYPE_WEAPON" or loc == "INVTYPE_WEAPONMAINHAND" or loc == "INVTYPE_WEAPONOFFHAND" then return { Weapon = true } end
+		return {}
+	end
+	return { [title:gsub(" %d$", "")] = true }
+end
+local function Fits(m, words)
+	for word in pairs(m and ModOn(m) or {}) do
+		if words[word] then return true end
+	end
+	return false
+end
+
+-- the enchants and kits chosen, for this character and spec as the locks are: { [row] = key }
+function B.Mods() local k = LockKey() return k and B.db.mods and B.db.mods[k] or {} end
+function B.SetMod(r, key)
+	local k = LockKey()
+	if not k then return end
+	B.db.mods = B.db.mods or {}
+	local m = B.db.mods[k] or {}
+	m[r] = key or nil
+	B.db.mods[k] = next(m) and m or nil
+	if B.Refresh and B.panel and B.panel:IsShown() then B.Refresh() end
+end
+
+-- Every enchant and kit that goes on the item locked in a row, what is worth most to the spec first; and how many
+-- the game has not told of yet. From: the enchants of Data/BisExtras.lua, every enchanting recipe known to the
+-- database, and what enchanters (Forever: many an enchant is an item made, then used on the gear), blacksmiths,
+-- leatherworkers, tailors and engineers make that is not worn itself.
+-- and the kits listed by hand there (the arcanums).
+-- ponytail: what else no profession makes (a reputation's or a raid's enchant) is not in it: add its number to BisExtras.
+function B.ModsFor(r, prof)
+	local id = B.Locks()[r]
+	local it = id and B.Item(id)
+	if not it then return {}, 0 end
+	local words, out, waiting, seen = RowWords(r, it), {}, 0, {}
+	local function Take(key)
+		if seen[key] then return end
+		seen[key] = true
+		local m = ModOf(key)
+		if m == nil then waiting = waiting + 1 elseif Fits(m, words) then out[#out + 1] = m end
+	end
+	for _, e in ipairs((DT.BisExtras or {}).enchants or {}) do Take("s" .. e[1]) end
+	for _, item in ipairs((DT.BisExtras or {}).kits or {}) do Take("i" .. item) end
+	local instant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+	for spell, rec in pairs(DT.Recipes or {}) do
+		if rec[1] == 333 and rec[7] == 0 then
+			Take("s" .. spell)
+		elseif WORDS.kits[rec[1]] and rec[7] > 0 and instant then
+			local ok, _, _, _, loc = pcall(instant, rec[7])
+			if ok and (loc or "") == "" or loc == "INVTYPE_NON_EQUIP_IGNORE" then Take("i" .. rec[7]) end -- (what is not worn: "" of old, this word on a newer client)
+		end
+	end
+	local w = prof and prof.w or {}
+	local function Worth(m)
+		local n = 0
+		for word, v in pairs(m.s) do n = n + v * (w[word] or 0) end
+		return n
+	end
+	table.sort(out, function(a, b)
+		local x, y = Worth(a), Worth(b)
+		if x ~= y then return x > y end
+		return a.name < b.name
+	end)
+	return out, waiting
+end
+
+-- The game's own words for a set's lines, made patterns: "Battlegear of Might (0/8)", "(3) Set: ...", "Set: ..."
+local SET = { name = ITEM_SET_NAME or "%s (%d/%d)", gray = ITEM_SET_BONUS_GRAY or "(%d) Set: %s", on = ITEM_SET_BONUS or "Set: %s" }
+for key, fmt in pairs(SET) do SET[key] = "^" .. fmt:gsub("[%(%)%.%+%-%*%?%[%]%^%$]", "%%%0"):gsub("%%s", "(.+)"):gsub("%%d", "(%%d+)") .. "$" end
+SET.triggers = { ITEM_SPELL_TRIGGER_ONEQUIP or "Equip:", ONUSE, ITEM_SPELL_TRIGGER_ONPROC or "Chance on hit:" }
+
+-- A set of gear looked at whole: picks = { [row] = item }. Gives { rows = the cells of each row, n = items,
+-- gear = their stats and the set bonuses that hold, bonus = the bonuses' alone, ench / enchN = the enchants and
+-- kits chosen (apart: not in gear), sets = { name, of, count, bonuses = { n, text, on, s } }, fx = { name, text }:
+-- what an item does that is no stat }. plain: the sums and sets only (what I wear, to hold the locked against).
+-- The sets and effects are read from each item's tooltip as the game words it now.
+-- ponytail: a bonus the game shows as held already (no number of pieces before it: I wear that many) counts
+-- where at least as many pieces are locked as I wear; with fewer locked it is left out, held or not.
+function B.SimSet(s, picks, plain)
+	local d = { rows = {}, gear = {}, bonus = {}, ench = {}, enchN = 0, n = 0, sets = {}, fx = {} }
+	local used, chosen, told = {}, plain and {} or B.Mods(), {}
+	for r, row in ipairs(ROWS) do
+		local id = picks[r]
+		local it = id and B.Item(id)
+		local cells = { "|cffaaaaaa" .. row[1] .. "|r", ("|cff666666%s|r"):format(id and "not loaded yet" or "nothing locked"), "", "", "" }
+		d.rows[r] = cells
+		if it then
+			local stats = StatsAt(it, r)
+			d.n = d.n + 1
+			BL.Add(d.gear, stats)
+			if not plain then
+				local mark, got = B.SimMark(s, id, used)
+				-- (where it is from, also where I have it: greyed then, so what is left to fetch stands out)
+				local tag, where = B.SourceText(id, true)
+				local from = (tag == "Equipped" and "World Drop" or tag) .. (where ~= "" and "  " .. where or "")
+				if got then from = "|cff555555" .. from:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") .. "|r" end
+				cells[2], cells[4], cells[5], cells.id = mark .. Name(id), from, "|cff888888" .. B.StatText(stats) .. "|r", id
+				local words = RowWords(r, it)
+				cells.can = next(words) ~= nil
+				local m = chosen[r] and ModOf(chosen[r])
+				if Fits(m, words) then
+					d.enchN = d.enchN + 1
+					BL.Add(d.ench, m.s)
+					cells[3] = m.name:gsub("^.-Enchant .- %- ", "")
+					if not next(m.s) then d.fx[#d.fx + 1] = { m.name, m.text } end
+				else
+					cells[3] = chosen[r] and m == nil and "|cff888888loading...|r" or cells.can and "|cff666666choose...|r" or ""
+				end
+			end
+			local set, fresh
+			for _, line in ipairs(Lines(id) or {}) do
+				line = line:gsub("^%s+", "")
+				local name, worn, of = line:match(SET.name)
+				local n, gray = line:match(SET.gray)
+				local on = line:match(SET.on)
+				if gray or on then
+					if set and fresh then set.bonuses[#set.bonuses + 1] = { n = tonumber(n), text = gray or on } end
+				elseif name and not set then
+					set = d.sets[name]
+					fresh = not set
+					if fresh then
+						set = { name = name, of = tonumber(of) or 0, worn = tonumber(worn) or 0, count = 0, ids = {}, bonuses = {} }
+						d.sets[name], d.sets[#d.sets + 1] = set, set
+					end
+					-- (the same ring in both slots is one piece of its set)
+					if not set.ids[id] then set.ids[id], set.count = true, set.count + 1 end
+				elseif not plain and not told[id] then
+					for i, t in ipairs(SET.triggers) do
+						-- (an "Equip:" line that is a stat is in the numbers already)
+						if line:sub(1, #t) == t and (i > 1 or next(BL.Stats(nil, { line })) == nil) then d.fx[#d.fx + 1] = { it.name, line } end
+					end
+				end
+			end
+			told[id] = true
+		end
+	end
+	for _, set in ipairs(d.sets) do
+		for _, b in ipairs(set.bonuses) do
+			b.on = set.count >= (b.n or math.max(set.worn, 1))
+			if b.on then
+				b.s = BL.UseStats({ b.text })
+				BL.Add(d.gear, b.s)
+				BL.Add(d.bonus, b.s)
+			end
+		end
+	end
+	return d
+end
+
+-- What is under the rows. d: the locked set (B.SimSet), w: what I wear, the same way.
+-- What the character has without gear (s.base) is the sheet less the worn items, so the bonuses of sets I wear
+-- are in it, and at the last level what the best enchants give a capped stat: both are taken out here, and what
+-- is locked and chosen is counted instead. ponytail: what the enchants I wear now give a capped stat stays in:
+-- nothing says which they are.
+function B.SimText(s, d, w)
+	d = d or B.SimSet(s, B.Locks())
+	if w == nil then w = not s.foreign and B.SimSet(s, s.cur, true) or nil end
+	local lines = { "|cffffd100The set of your locked items|r  |cff888888Lock an item on Gear: click a slot, then right-click an item of its list (each ring and each trinket slot takes one). A slot with no lock counts as empty here. Click a slot's enchant to choose one.|r",
+		s.foreign and " " or ("%s |cff888888worn|r   %s |cff888888yours, not worn (bags or bank)|r   %s |cff888888not yours yet|r"):format(MARK.worn, MARK.owned, MARK.none), " " }
+	if d.n == 0 then
 		lines[#lines + 1] = "|cffff8040Nothing is locked yet.|r"
 		return table.concat(lines, "\n")
 	end
+	local locks = B.Locks()
 	local two = locks[15] and B.Item(locks[15])
 	if two and two.loc == "INVTYPE_2HWEAPON" and locks[16] then lines[#lines + 1] = "|cffff8040A two-hander and an off hand are both locked: both are counted, and cannot both be worn.|r" end
-	lines[#lines + 1] = " "
-	lines[#lines + 1] = ("|cffffd100Locked gear in all|r |cff888888(%d of %d slots)|r  %s"):format(n, #ROWS, B.StatText(gear))
-	if not s.foreign then
-		lines[#lines + 1] = "|cffffd100What you wear|r  " .. B.StatText(s.curGear)
-		local diff = {}
-		for _, word in ipairs(ORDER) do
-			local d = (gear[word] or 0) - (s.curGear[word] or 0)
-			if math.abs(d) > 0.005 then diff[#diff + 1] = ("%s%s%s %s|r"):format(d > 0 and "|cff40ff40" or "|cffff4040", d > 0 and "+" or "-", Fmt(math.abs(d)), LABEL[word]) end
+	local base = {}
+	for word, n in pairs(s.base) do base[word] = n end
+	for _, word in ipairs(BASED) do
+		if base[word] and w and w.bonus[word] then base[word] = base[word] - w.bonus[word] end
+	end
+	for _, x in pairs(s.who.level >= B.MAX_LEVEL and s.extras or {}) do
+		for word, n in pairs(x.spell and x.s or {}) do
+			if s.prof.caps[word] and base[word] then base[word] = base[word] - n end
 		end
-		lines[#lines + 1] = "|cffffd100Locked against worn|r  " .. (diff[1] and table.concat(diff, ", ") or "|cff888888the same|r")
+	end
+	local all = BL.Add(BL.Add({}, d.gear), d.ench)
+	lines[#lines + 1] = ("|cffffd100Locked gear in all|r |cff888888(%d of %d slots%s)|r  %s"):format(d.n, #ROWS, next(d.bonus) and ", its set bonuses counted" or "", B.StatText(d.gear))
+	if d.enchN > 0 then
+		lines[#lines + 1] = ("|cffffd100Enchants and kits chosen|r |cff888888(%d)|r  %s"):format(d.enchN, next(d.ench) and B.StatText(d.ench) or "|cff888888no stat|r")
+		lines[#lines + 1] = "|cffffd100With them|r  " .. B.StatText(all)
+	end
+	for _, set in ipairs(d.sets) do
+		lines[#lines + 1] = " "
+		lines[#lines + 1] = ("|cffffd100%s|r  |cff888888%d of %d locked|r"):format(set.name, set.count, set.of)
+		for _, b in ipairs(set.bonuses) do
+			local head = b.n and ("(%d) "):format(b.n) or ""
+			lines[#lines + 1] = b.on and ("   |cff40ff40%s%s|r  |cff888888%s|r"):format(head, b.text, next(b.s) and ("counted: " .. B.StatText(b.s)) or "no stat: not in the numbers")
+				or ("   |cff666666%s%s|r"):format(head, b.text)
+		end
+	end
+	if d.fx[1] then
+		lines[#lines + 1] = " "
+		lines[#lines + 1] = "|cffffd100What else it does|r  |cff888888as the game words it; not in the numbers|r"
+		for _, x in ipairs(d.fx) do lines[#lines + 1] = ("   %s  |cff40ff40%s|r"):format(x[1], x[2]) end
 	end
 	lines[#lines + 1] = " "
-	local score = BL.Score(gear, s.base, s.prof)
-	lines[#lines + 1] = ("|cffffd100Score for %s|r  %s%s%s"):format(s.prof.title, Fmt(score),
-		not s.foreign and ("  |cff888888what you wear: %s|r"):format(Fmt(s.curScore or 0)) or "",
-		s.bis and s.bis.score and ("  |cff888888the recommended set: %s|r"):format(Fmt(s.bis.score)) or "")
+	if w then
+		lines[#lines + 1] = "|cffffd100What you wear|r  " .. B.StatText(w.gear) .. "  |cff888888(its set bonuses counted, its enchants not)|r"
+		local diff = {}
+		for _, word in ipairs(ORDER) do
+			local n = (d.gear[word] or 0) - (w.gear[word] or 0)
+			if math.abs(n) > 0.005 then diff[#diff + 1] = ("%s%s%s %s|r"):format(n > 0 and "|cff40ff40" or "|cffff4040", n > 0 and "+" or "-", Fmt(math.abs(n)), LABEL[word]) end
+		end
+		lines[#lines + 1] = "|cffffd100Locked against worn|r |cff888888(enchants aside)|r  " .. (diff[1] and table.concat(diff, ", ") or "|cff888888the same|r")
+		lines[#lines + 1] = " "
+	end
+	lines[#lines + 1] = ("|cffffd100Score for %s|r  %s%s%s%s"):format(s.prof.title, Fmt((BL.Score(all, base, s.prof))),
+		d.enchN > 0 and ("  |cff888888without the enchants: %s|r"):format(Fmt((BL.Score(d.gear, base, s.prof)))) or "",
+		w and ("  |cff888888what you wear: %s|r"):format(Fmt((BL.Score(w.gear, base, s.prof)))) or "",
+		s.bis and s.bis.score and ("  |cff888888the recommended set, no set bonuses: %s|r"):format(Fmt(s.bis.score)) or "")
 	local caps = {}
 	for word in pairs(s.prof.caps) do caps[#caps + 1] = word end
 	table.sort(caps)
 	for _, word in ipairs(caps) do
-		local cap, has = s.prof.caps[word].cap, (s.base[word] or 0) + (gear[word] or 0)
+		local cap, has = s.prof.caps[word].cap, (base[word] or 0) + (all[word] or 0)
 		lines[#lines + 1] = ("|cffffd100%s|r  %s of %s  %s"):format(LABEL[word] or word, Fmt(has), Fmt(cap),
 			has >= cap - 1e-9 and "|cff40ff40reached|r" or ("|cffff8040%s short|r"):format(Fmt(cap - has)))
 	end
 	return table.concat(lines, "\n")
+end
+
+-- The rows of Simulate, in columns; the third is a button: a list of what may be put on that item drops from it.
+local SIM = { cols = { { "Slot", 62 }, { "Item", 196 }, { "Enchant or kit", 150 }, { "Where to get it", 190 }, { "Gives", 0 } },
+	h = 15, menuW = 520, menuH = 16, max = 24 } -- (a row's height; the list's width, its rows' height, and how many at most)
+B.SIM = SIM
+function SIM.Tip(self)
+	local m = self.mod
+	if not m then return end
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	if not m.spell then GameTooltip:SetHyperlink("item:" .. m.id)
+	elseif not (GameTooltip.SetSpellByID and pcall(GameTooltip.SetSpellByID, GameTooltip, m.id) and (GameTooltip:NumLines() or 0) > 0) then
+		GameTooltip:AddLine(m.name)
+		GameTooltip:AddLine(m.text, 1, 1, 1, true)
+	end
+	GameTooltip:Show()
+end
+-- ponytail: the first SIM.max, the best for the spec first; no scrolling. A list longer than that is cut, and says so.
+function B.SimMenu(r, anchor, again)
+	local menu = check.menu
+	if not menu then
+		menu = CreateFrame("Frame", nil, check.simFrame)
+		menu:SetFrameStrata("DIALOG")
+		menu:EnableMouse(true)
+		-- (more than fit: the wheel moves through them, three at a time)
+		menu:EnableMouseWheel(true)
+		menu:SetScript("OnMouseWheel", function(self, d)
+			self.off = (self.off or 0) - d * 3
+			B.SimMenu(self.r, self.anchor, true)
+		end)
+		local shade = menu:CreateTexture(nil, "BACKGROUND")
+		shade:SetAllPoints()
+		shade:SetColorTexture(0.05, 0.05, 0.05, 0.97)
+		menu.rows = {}
+		menu.note = Text(menu)
+		menu.note:SetPoint("BOTTOMLEFT", 6, 4)
+		menu:Hide()
+		check.menu = menu
+	end
+	if menu:IsShown() and menu.r == r and not again then menu:Hide() return end
+	local list, waiting = B.ModsFor(r, B.Profile())
+	local chosen = B.Mods()[r]
+	menu.r, menu.list, menu.anchor = r, list, anchor
+	local n = math.min(#list, SIM.max)
+	menu.off = again and math.max(0, math.min(menu.off or 0, #list - n)) or 0
+	for i = 0, math.max(n, #menu.rows) do
+		local b = menu.rows[i]
+		if not b and i <= n then
+			b = CreateFrame("Button", nil, menu)
+			b:SetHeight(SIM.menuH)
+			b:SetPoint("TOPLEFT", 2, -3 - i * SIM.menuH)
+			b:SetPoint("RIGHT", -2, 0)
+			local highlight = b:CreateTexture(nil, "HIGHLIGHT")
+			highlight:SetAllPoints()
+			highlight:SetColorTexture(1, 1, 1, 0.12)
+			b.label = Text(b)
+			b.label:SetPoint("LEFT", 4, 0)
+			b.label:SetPoint("RIGHT", -4, 0)
+			b:SetScript("OnClick", function(self)
+				menu:Hide()
+				B.SetMod(menu.r, self.mod and self.mod.key or nil)
+			end)
+			b:SetScript("OnEnter", SIM.Tip)
+			b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			menu.rows[i] = b
+		end
+		if b then
+			local m = i > 0 and i <= n and list[i + menu.off] or nil
+			b.mod = m
+			b:SetShown(i <= n)
+			if i == 0 then
+				b.label:SetText((chosen and "|cffffffff" or "|cff40ff40") .. "None|r")
+			elseif m then
+				b.label:SetText(("%s%s|r  |cff888888%s|r"):format(m.key == chosen and "|cff40ff40" or "|cffffffff", m.name, next(m.s) and B.StatText(m.s) or m.text))
+			end
+		end
+	end
+	local note = waiting > 0 and ("%d still loading..."):format(waiting)
+		or #list == 0 and "Nothing known that goes on this." or #list > n and ("%d to %d of %d, the best for your spec first: scroll for the rest."):format(menu.off + 1, menu.off + n, #list) or nil
+	menu.note:SetText(note and ("|cff888888" .. note .. "|r") or "")
+	menu:SetSize(SIM.menuW, (n + 1) * SIM.menuH + (note and SIM.menuH or 0) + 8)
+	menu:ClearAllPoints()
+	-- (the lower rows: upward, to stay in the window)
+	if r > 8 then menu:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", 0, 2) else menu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2) end
+	menu:Show()
+	-- (some not told of yet: looked at again by itself while the list is open, until each is in or given up on)
+	if waiting > 0 and C_Timer and C_Timer.After then
+		C_Timer.After(2, function()
+			if menu:IsShown() and menu.r == r then B.SimMenu(r, anchor, true) end
+		end)
+	end
+end
+
+function B.BuildSim(f)
+	check.simFrame, check.simRows = f, {}
+	for r = 0, #ROWS do
+		local row = CreateFrame("Frame", nil, f)
+		row:SetHeight(SIM.h)
+		row:SetPoint("TOPLEFT", 8, -4 - r * SIM.h)
+		row:SetPoint("RIGHT", -8, 0)
+		local x = 0
+		for c, col in ipairs(SIM.cols) do
+			local fs = Text(row)
+			fs:SetPoint("LEFT", x, 0)
+			if col[2] > 0 then fs:SetWidth(col[2] - 8) else fs:SetPoint("RIGHT", 0, 0) end
+			fs:SetText(r == 0 and ("|cffffd100" .. col[1] .. "|r") or "")
+			row[c] = fs
+			x = x + col[2]
+		end
+		if r > 0 then
+			row:EnableMouse(true)
+			row:SetScript("OnEnter", function(self)
+				if not self.id then return end
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:SetHyperlink("item:" .. self.id)
+				GameTooltip:Show()
+			end)
+			row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			local b = CreateFrame("Button", nil, row)
+			b:SetPoint("LEFT", row[3], "LEFT", -3, 0)
+			b:SetSize(SIM.cols[3][2] - 6, SIM.h)
+			local shade = b:CreateTexture(nil, "BACKGROUND")
+			shade:SetAllPoints()
+			shade:SetColorTexture(1, 1, 1, 0.06)
+			local highlight = b:CreateTexture(nil, "HIGHLIGHT")
+			highlight:SetAllPoints()
+			highlight:SetColorTexture(1, 1, 1, 0.12)
+			b:SetScript("OnClick", function(self) B.SimMenu(r, self) end)
+			row.pick = b
+			check.simRows[r] = row
+		end
+	end
+	check.sim = Text(f)
+	check.sim:SetPoint("TOPLEFT", 8, -4 - (#ROWS + 1) * SIM.h - 8)
+	check.sim:SetWordWrap(true)
+	check.sim:SetSpacing(2)
+end
+function B.DrawSim(f, s)
+	local d = B.SimSet(s, B.Locks())
+	for r, row in ipairs(check.simRows) do
+		local cells = d.rows[r]
+		for c = 1, #SIM.cols do row[c]:SetText(cells[c]) end
+		row.id = cells.id
+		row.pick:SetShown(cells.can and true or false)
+	end
+	check.sim:SetWidth(f:GetWidth() - 16)
+	check.sim:SetText(B.SimText(s, d))
+end
+
 end
 
 -- the enchants and consumables counted at the last level
@@ -2793,21 +3232,13 @@ end
 -- The bar on top, and the whole
 ---------------------------------------------------------------------------
 
-local BUILD = { gear = BuildGear, up = BuildUp, weights = BuildWeights, check = BuildCheck, sim = function(f)
-	check.sim = Text(f)
-	check.sim:SetPoint("TOPLEFT", 8, -4)
-	check.sim:SetWordWrap(true)
-	check.sim:SetSpacing(2)
-end, extras = function(f)
+local BUILD = { gear = BuildGear, up = BuildUp, weights = BuildWeights, check = BuildCheck, sim = B.BuildSim, extras = function(f)
 	check.extras = Text(f)
 	check.extras:SetPoint("TOPLEFT", 8, -4)
 	check.extras:SetWordWrap(true)
 	check.extras:SetSpacing(2)
 end }
-local DRAW = { gear = DrawGear, up = DrawUp, weights = DrawWeights, sim = function(f, s)
-	check.sim:SetWidth(f:GetWidth() - 16)
-	check.sim:SetText(B.SimText(s))
-end, check = function(f, s)
+local DRAW = { gear = DrawGear, up = DrawUp, weights = DrawWeights, sim = B.DrawSim, check = function(f, s)
 	check.text:SetWidth(f:GetWidth() - 16)
 	check.text:SetText(B.CheckText(s))
 end, extras = function(f, s)

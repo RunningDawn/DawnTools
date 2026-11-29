@@ -2597,6 +2597,7 @@ end)()
 ;(function() -- the profession tabs: every recipe from the shipped list, what it costs and earns, who knows it
 	local P1, P2 = NewClient("Pat"), NewClient("Rex")
 	local Craft = P1.DT.Craft
+	eq(Craft.EnchantSlot("Enchant Bracer - Minor Health"), "Bracer", "Enchanting is listed by what an enchantment goes on"); eq(Craft.EnchantSlot("Enchant 2H Weapon - Impact"), "2H Weapon", "a two-hander's apart"); eq(Craft.EnchantSlot("Runed Copper Rod"), nil, "what is no enchantment has no such"); eq(Craft.EnchantSlot("Scroll of Enchant Neck - Might"), "Neck", "an item an enchanter makes to be used on gear is listed the same")
 	eq(Craft.SpellLink(7421, "Enchant Bracer"), "|cffffd000|Henchant:7421|h[Enchant Bracer]|h|r", "a recipe that makes no item links as an enchantment where the game gives no link of its own")
 	local function price(c, id, copper) c.items()[id] = copper and { p = copper, q = 1, t = Now(), o = "", d = {} } or nil end
 	local function crafts(kind, from)
@@ -6472,11 +6473,144 @@ end
 		check(B.check.sim.text:find("Nothing is locked yet", 1, true), "Simulate with no lock says so")
 		B.Locks = function() return { [1] = 9003, [11] = 9004, [12] = 9004 } end
 		B.Show("sim")
-		local sim = B.check.sim.text
-		check(sim:find("Head|r  ", 1, true) and sim:find("Helm of the List", 1, true), "a locked item is listed in its slot: " .. sim)
-		check(sim:find("Ring 1|r  ", 1, true) and sim:find("Ring 2|r  ", 1, true) and select(2, sim:gsub("Band of Aim", "")) == 2, "two rings: a lock each, both counted")
+		local sim, rows = B.check.sim.text, B.check.simRows
+		check(rows[1][1].text:find("Head", 1, true) and rows[1][2].text:find("Helm of the List", 1, true), "a locked item is listed in its slot: " .. rows[1][2].text)
+		check(rows[11][2].text:find("Band of Aim", 1, true) and rows[12][2].text:find("Band of Aim", 1, true), "two rings: a lock each")
 		check(sim:find("(3 of 17 slots)", 1, true) and sim:find("Stamina 40", 1, true) and sim:find("Hit %% 2"), "what the three give in all: the helm's stamina, the hit of both rings")
-		check(sim:find("Neck|r  |cff666666nothing locked", 1, true), "a slot with no lock is empty")
+		check(rows[2][2].text:find("nothing locked", 1, true) and rows[2].pick.shown == false and rows[2][4].text == "", "a slot with no lock is empty: nothing to enchant, nowhere to go")
+		check(rows[1][2].text:find("ReadyCheck", 1, true) and rows[1][4].text ~= "" and rows[1][5].text:find("Stamina 40", 1, true), "in columns: its mark, where it is from, what it gives: " .. rows[1][4].text)
+		eq(rows[1].pick.shown, true, "a helm may take an enchant"); eq(rows[1].id, 9003, "and the row knows its item, for the tooltip")
+		do -- set bonuses, what else an item does, enchants and kits
+			local tip, spells, instant, recipes, extras = e.C_TooltipInfo, e.C_Spell, e.C_Item.GetItemInfoInstant, X.DT.Recipes, X.DT.BisExtras
+			ITEMS[9500] = { "Thick Kit", 1, 1, 100, false, 0, 0 }
+			e.C_TooltipInfo = { GetItemByID = function(id)
+				if id == 9500 then return { lines = { { leftText = "Thick Kit" }, { leftText = "Use: Permanently increase the armor value of an item worn on the head, chest, legs, hands or feet by 40." } } } end
+				if id == 9004 then return { lines = { { leftText = "Band of Aim" }, { leftText = "Equip: Improves your chance to hit by 1%." }, { leftText = "Chance on hit: Stuns the target for 3 sec." },
+					{ leftText = "Aim Set (0/3)" }, { leftText = "  Band of Aim" }, { leftText = "(1) Set: Improves your chance to hit by 1%." }, { leftText = "(3) Set: +40 Attack Power." } } } end
+				return tip.GetItemByID(id)
+			end }
+			e.C_Spell = { GetSpellName = function(id) return id == 9600 and "Enchant Head - Test Stamina" or id == 9601 and "Enchant Bracer - Test Strength" or nil end,
+				GetSpellDescription = function(id) return id == 9600 and "Permanently enchant a helm to increase Stamina by 7." or id == 9601 and "Permanently enchant bracers to increase Strength by 9." or "" end }
+			e.C_Item.GetItemInfoInstant = function(id) return id, "", "", ITEMS[id] and ITEMS[id].slot or id == 9500 and "INVTYPE_NON_EQUIP_IGNORE" or "", 1, 0, 0 end
+			X.DT.BisExtras = { enchants = {} }
+			X.DT.Recipes = { [9600] = { 333, 1, 2, 3, 4, 0, 0, 1, {} }, [9601] = { 333, 1, 2, 3, 4, 0, 0, 1, {} }, [9602] = { 165, 1, 2, 3, 4, 0, 9500, 1, {} }, [9603] = { 165, 1, 2, 3, 4, 0, 9003, 1, {} } }
+			local list, waiting = B.ModsFor(1, B.Profile())
+			local by = {}
+			for _, m in ipairs(list) do by[m.key] = m end
+			-- (an enchant the game gives no description for: its tooltip's longest line)
+			X.DT.Recipes[9604] = { 333, 1, 2, 3, 4, 0, 0, 1, {} }
+			local name, desc = e.C_Spell.GetSpellName, e.C_TooltipInfo.GetItemByID
+			e.C_Spell.GetSpellName = function(id) return id == 9604 and "Enchant Neck - Test Dodge" or name(id) end
+			e.C_TooltipInfo.GetSpellByID = function(id) return id == 9604 and { lines = { { leftText = "Enchant Neck - Test Dodge" }, { leftText = "Reagents: dust" }, { leftText = "Permanently enchant a necklace to increase Stamina by 4." } } } or nil end
+			eq(B.ModOf("s9604").s.sta, 4, "an enchant without a description is read from its tooltip"); eq(B.ModOf("s9604").text, "Permanently enchant a necklace to increase Stamina by 4.", "its longest line")
+			X.DT.Recipes[9604], e.C_Spell.GetSpellName = nil, name
+			-- (a kit listed by hand, an arcanum: on head or legs by its own words; health counts as stamina, ten to one)
+			ITEMS[9501] = { "Test Arcanum", 1, 1, 100, false, 0, 0 }
+			X.DT.BisExtras.kits = { 9501, 9599 }
+			local arc = e.C_TooltipInfo.GetItemByID
+			e.C_TooltipInfo.GetItemByID = function(id) return id == 9501 and { lines = { { leftText = "Test Arcanum" }, { leftText = "Use: Permanently adds 100 health to a leg or head slot item." } } } or arc(id) end
+			local found
+			for _, m in ipairs(B.ModsFor(1, B.Profile())) do found = found or m.key == "i9501" and m.s.sta end
+			eq(found, 10, "an arcanum is offered for a helm, and its health counted")
+			X.DT.BisExtras.kits, e.C_TooltipInfo.GetItemByID = nil, arc
+			-- (Forever: an enchant that is an item an enchanter makes; its slot by its name, or by its words)
+			ITEMS[9502], ITEMS[9503] = { "Enchant Head - Test Might", 1, 1, 100, false, 0, 0 }, { "Neck Dust", 1, 1, 100, false, 0, 0 }
+			ITEMS[9504], X.DT.Recipes[9607] = { "Enchant Necklace - Test Agility", 1, 1, 100, false, 0, 0 }, { 333, 1, 2, 3, 4, 0, 9504, 1, {} }
+			X.DT.Recipes[9605], X.DT.Recipes[9606] = { 333, 1, 2, 3, 4, 0, 9502, 1, {} }, { 333, 1, 2, 3, 4, 0, 9503, 1, {} }
+			local made = e.C_TooltipInfo.GetItemByID
+			e.C_TooltipInfo.GetItemByID = function(id)
+				if id == 9502 then return { lines = { { leftText = "Enchant Head - Test Might" }, { leftText = "Use: Increases Strength by 6." } } } end
+				if id == 9504 then return { lines = { { leftText = "Enchant Necklace - Test Agility" }, { leftText = "Use: Increases Agility by 4." } } } end
+				if id == 9503 then return { lines = { { leftText = "Neck Dust" }, { leftText = "Use: Permanently enchant a necklace to increase Stamina by 3." } } } end
+				return made(id)
+			end
+			local got
+			for _, m in ipairs(B.ModsFor(1, B.Profile())) do got = got or m.key == "i9502" and m.s.str end
+			eq(got, 6, "an enchanter's item named as an enchant is offered for its slot")
+			local lock = B.Locks
+			B.Locks = function() return { [2] = 9004 } end -- (the ring's facts, as if it were locked at the neck)
+			local neck = B.ModsFor(2, B.Profile())
+			got = {}
+			for _, m in ipairs(neck) do got[m.key] = m end
+			eq(#neck, 2, "for the neck: two"); check(got.i9503, "one by its Use line, whose words say necklace"); eq(got.i9504 and got.i9504.s.agi, 4, "one by its name: Forever's Enchant Necklace")
+			eq(B.db.modText.i9504 and B.db.modText.i9504[2], "Increases Agility by 4.", "what the game told is kept in the saved file: not asked again at each login")
+			X.DT.Recipes[9607] = nil
+			B.Locks = lock
+			X.DT.Recipes[9605], X.DT.Recipes[9606], e.C_TooltipInfo.GetItemByID = nil, nil, made
+			X.DT.BisExtras.enchants[1] = { 9699, "Head" }
+			eq(select(2, B.ModsFor(1, B.Profile())), 0, "a spell this game has no name for is not waited for")
+			X.DT.BisExtras.enchants[1] = nil
+			eq(waiting, 0, "all of them told of"); eq(#list, 2, "for a helm: the head's enchant and the kit; not the bracer's, nor a helm someone makes")
+			eq(by.s9600 and by.s9600.s.sta, 7, "an enchant: what its words give"); eq(by.i9500 and by.i9500.s.armor, 40, "a kit: what its Use line gives")
+			eq(#B.ModsFor(11, B.Profile()), 0, "nothing goes on a ring"); eq(#B.ModsFor(2, B.Profile()), 0, "nor where nothing is locked")
+			click(rows[1].pick)
+			local menu = B.check.menu
+			eq(menu.shown, true, "a click on a row's enchant opens the list"); check(menu.rows[0].label.text:find("None", 1, true), "its first line: none")
+			local pick
+			for i = 1, 2 do
+				if menu.rows[i].mod.key == "s9600" then pick = menu.rows[i] end
+			end
+			check(pick and pick.label.text:find("Enchant Head - Test Stamina", 1, true) and pick.label.text:find("Stamina 7", 1, true), "a line: its name and what it gives")
+			click(pick)
+			eq(B.Mods()[1], "s9600", "the one clicked is kept"); eq(menu.shown, false, "and the list closes")
+			B.Show("sim")
+			sim = B.check.sim.text
+			eq(rows[1][3].text, "Test Stamina", "the row names it")
+			check(sim:find("Enchants and kits chosen|r |cff888888(1)|r  Stamina 7", 1, true) and sim:find("Stamina 47", 1, true), "and it is counted: " .. sim)
+			check(sim:find("Aim Set|r  |cff8888881 of 3 locked", 1, true), "a set: the same ring twice is one piece of it")
+			check(sim:find("(1) Improves your chance to hit by 1%.|r  |cff888888counted: ", 1, true) and sim:find("Hit %% 3"), "a bonus that holds is counted")
+			check(sim:find("|cff666666(3) +40 Attack Power.|r", 1, true) and not sim:find("Attack power 40", 1, true), "one that does not hold is listed, not counted")
+			check(sim:find("Band of Aim  |cff40ff40Chance on hit: Stuns", 1, true) and select(2, sim:gsub("Chance on hit", "")) == 1 and not sim:find("|cff40ff40Equip:", 1, true), "what else an item does, once; a line that is a stat is not said twice")
+			B.SetMod(1, "i9500")
+			B.Show("sim")
+			check(B.check.sim.text:find("Armor 40", 1, true) and rows[1][3].text == "Thick Kit", "a kit instead: counted too")
+			B.SetMod(1, "s9601")
+			B.Show("sim")
+			check(rows[1][3].text:find("choose", 1, true) and not B.check.sim.text:find("Strength 9", 1, true), "one that does not go on the item counts nothing")
+			do -- what the game's own words give (Forever's, as it told them): a kit's two stats, the chest's armor not counted as armor given
+				local U = X.DT.BisLogic.UseStats
+				local s = U({ "Permanently increase the Stamina value by 5 and armor value by 40 of an item worn on the chest, legs, hands or feet. Only usable on items level 35 and above." })
+				eq(s.sta, 5, "a kit of two stats: its Stamina"); eq(s.armor, 40, "and its armor")
+				s = U({ "Permanently increase the Defense Skill by 4 and the Stamina value by 10 of an item worn on the chest, legs, hands, or feet." })
+				eq(s.def, 4, "defense and Stamina: the defense"); eq(s.sta, 10, "and the Stamina")
+				s = U({ "Permanently enchant a piece of chest armor to increase the Stamina of the wearer by 4." })
+				eq(s.sta, 4, "an enchant on chest armor: its Stamina"); eq(s.armor, nil, "and no armor of it")
+				s = U({ "Permanently enchant a piece of chest armor to grant +4 to all stats." })
+				eq(s.str, 4, "all stats, said so"); eq(s.armor, nil, "no armor there either")
+				s = U({ "Permanently enchant a two-handed melee weapon to increase healing by up to 100 and damage by up to 34." })
+				eq(s.heal, 100, "healing and damage apart: the healing"); eq(s.sp, 34, "and the damage")
+				s = U({ "Permanently enchant a 2H Weapon to add 65 Spell Power." })
+				eq(s.sp, 65, "spell power: damage"); eq(s.heal, 65, "and healing")
+				s = U({ "Permanently enchant gloves to increase fire damage by up to 20." })
+				eq(s.sp_fire, 20, "one school's damage is that school's"); eq(s.sp, nil, "not all spells'")
+				eq(U({ "Permanently enchant bracers to give +9 defense skill." }).def, 9, "defense, written as a plus")
+				eq(U({ "Permanently enchant an Off-Hand to add 6 to intellect and 5 to spirit." }).spi, 5, "so many to a stat")
+				eq(U({ "Permanently adds 1% dodge to a leg or head slot item." }).dodge, 1, "a percent of dodge")
+				eq(U({ "Permanently enchant a shield to give +2% chance to block." }).block, 2, "of block")
+				eq(U({ "Permanently enchant a melee weapon so that often when attacking in melee it heals for 75 to 125 and increases Strength by 100 for 15 sec." }).str, nil, "a proc counts nothing")
+			end
+			B.SIM.max = 1
+			B.SimMenu(1, rows[1].pick)
+			local first = menu.rows[1].mod.key
+			menu.scripts.OnMouseWheel(menu, -1)
+			check(menu.rows[1].mod.key ~= first and menu.note.text:find("2 to 2 of 2", 1, true), "more than fit: the wheel shows the rest: " .. menu.note.text)
+			menu.scripts.OnMouseWheel(menu, 1)
+			eq(menu.rows[1].mod.key, first, "and back")
+			menu:Hide()
+			B.SIM.max = 24
+			B.SetMod(1, nil)
+			eq(next(B.Mods()), nil, "none again")
+			e.C_TooltipInfo, e.C_Spell, e.C_Item.GetItemInfoInstant, X.DT.Recipes, X.DT.BisExtras = tip, spells, instant, recipes, extras
+			B.Show("sim")
+			sim = B.check.sim.text
+		end
+		do -- the mark before a locked item: worn, mine, or not mine yet
+			local me, used = { cur = { [11] = 5 }, have = { [5] = 2, [6] = 1 } }, {}
+			eq(B.SimMark(me, 5, used), B.MARK.worn .. " ", "worn: the tick"); eq(B.SimMark(me, 5, used), B.MARK.owned .. " ", "the same ring locked twice, one worn and one in the bags: the dot")
+			eq(B.SimMark(me, 5, used), B.MARK.none .. " ", "a third I do not have"); eq(B.SimMark(me, 6, used), B.MARK.owned .. " ", "in the bags or bank: the dot"); eq(B.SimMark(me, 7, used), B.MARK.none .. " ", "not mine: the cross")
+			eq(B.SimMark({ foreign = true }, 5, {}), "", "another class looked at: no mark")
+			check(sim:find("ReadyCheck", 1, true) and sim:find("yours, not worn", 1, true), "the marks are in the text, and what they mean")
+		end
 		check(sim:find("Locked against worn", 1, true) and sim:find("Score for ", 1, true) and sim:find("what you wear: ", 1, true), "against what I wear, and its score")
 		check(sim:find("Defense|r  ", 1, true) and (sim:find("short|r", 1, true) or sim:find("reached|r", 1, true)), "and how it stands to the caps")
 		B.Locks = was

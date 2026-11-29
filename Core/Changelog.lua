@@ -7,7 +7,12 @@ local _, DT = ...
 
 DT.CHANGELOG = {
 	{ "0.59.0", "2026-11-28", {
-		"BiS > Simulate: the set made of your locked items (lock on Gear: right-click an item of a slot's list; both rings and both trinkets take one): what it gives in all, against what you wear, its score and how it stands to the caps.",
+		"BiS > Simulate: the set made of your locked items (lock on Gear: right-click an item of a slot's list; both rings and both trinkets take one): in columns, each item marked as worn, yours but not worn, or not yours yet, and where to get it (greyed once you have it). Click a slot's enchant to choose an enchant or armor kit for it from a list. Under the rows: what it all gives, set bonuses (the ones that hold are counted), what else the items do, against what you wear, its score and how it stands to the caps.",
+		"BiS > Simulate: what the game tells of an enchant or kit is kept, so the list no longer loads anew at each login.",
+		"BiS > Simulate: an enchant list longer than fits scrolls with the mouse wheel; nothing is cut off (Crusader). What blacksmiths, leatherworkers and engineers make to put on gear is offered: shield spikes, spurs, weapon chains, counterweights, armor kits, scopes.",
+		"BiS > Simulate: enchants and kits are read right: both stats of a kit (Rugged: Stamina and armor), spell power and healing apart, one school's damage, defense, dodge, block and haste; a chest enchant no longer counts as armor. Off-hand enchants are offered for what is held in the off hand.",
+		"BiS > Gear: a slot's list shows nine items below the one you wear, not four.",
+		"Craft > Enchanting: listed by what the enchantment goes on (Bracer, Chest, Weapon...).",
 		"BiS: an item whose own requirement you do not meet (a red \"Requires ...\" line on its tooltip) is left out.",
 		"Tools: Mitigation is now Stats. Under the mitigation lines it also shows your attack power and crit, ranged attack, spell power, healing, spell crit and hit, mana every 5 seconds, and your attributes. It shows what your spec cares about (the spec picked on the BiS tab, else read from your talents): a tank gets the mitigation lines, a healer healing, spell crit and mana, and so on, with caps shown as 425 / 440. A tank's pane has two columns: mitigation by the bar, the rest beside it. Tick \"Choose myself\" in its options to pick the groups yourself, for that character.",
 		"BiS: gear that asks for a profession (Engineering goggles and the like) is left out unless you have that profession and enough of it.",
