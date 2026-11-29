@@ -5196,14 +5196,42 @@ do
 		check(col(1):find("Defense\n\nHit\nHit bonus\n\nAttack power\nCrit\n\nStrength\nAgility\nStamina$"), "protection: mitigation, hit against its cap, attack, the attributes it weighs: " .. col(1))
 		check(col(2):find(" / 440\n\n", 1, true) and col(2):find("\n+0.0 / 8\n", 1, true) and col(2):find("\n11\n22\n33$"), "defense and hit against their caps: " .. col(2))
 		eq(G.f.ground.shown, true, "a tank has the bar")
+		do -- two columns for a tank: what is taken off by the bar, the rest right of it
+			local cols, hit = {}, nil
+			for _, at in ipairs(G.f.groups) do
+				if at.col then cols[#cols + 1] = at.col end
+				if at[1].text:find("^Hit\n") then hit = at.col end
+			end
+			eq(G.f.cols, 2, "a tank's pane has two columns"); eq(cols[1], 1, "the roll is in the first"); eq(hit, 2, "my own hit begins the second")
+			eq(cols[#cols], 2, "the attributes end it: " .. table.concat(cols, " "))
+			local n = { 0, 0 } -- (the lines of each column; a line is 11 high, so both stacked would be past ten a line)
+			for _, at in ipairs(G.f.groups) do
+				if at.col then n[at.col] = n[at.col] + select(2, at[1].text:gsub("\n", "")) + 1 end
+			end
+			check(G.f.tall < (n[1] + n[2]) * 10, "the level's line is under the second column, not under both: " .. G.f.tall)
+		end
 		-- a healer: none of the mitigation, its spells' lines
 		B.Default = function() return "paladin-holy" end
 		G.f.scripts.OnUpdate(G.f, 1)
 		eq(col(1), "Healing\nSpell crit\nMana / 5s\n\nStamina\nIntellect\nSpirit", "holy: healing, spell crit, mana, and its attributes; no mitigation, no attack")
 		eq(col(2), "300\n7.0%\n20 (5)\n\n33\n44\n55", "their numbers: mana idle and (casting)")
 		eq(G.f.ground.shown, false, "and no bar"); eq(G.f.segs[2].shown, false, "nor its parts")
+		eq(G.f.cols, 1, "one column where there is no mitigation")
 		G.Apply()
-		check(G.specLine.text:find("recommended for |cffffffffHoly|r", 1, true), "the options say whose it is: " .. G.specLine.text)
+		check(G.specLine.text:find("recommended for |cffffffffHoly|r (your talents)", 1, true), "the options say whose it is: " .. G.specLine.text)
+		do -- the spec picked on the BiS tab comes before the talents, if it is of my class
+			local was, class = B.db.pick[B.me], B.MyClass
+			B.MyClass = function() return "WARRIOR" end
+			B.db.pick[B.me] = "warrior-protection"
+			local picked = G.Plan()
+			eq(picked.spec and picked.spec.id, "warrior-protection", "picked protection, talents elsewhere: protection"); eq(G.Shows(picked, "mit"), true, "and its mitigation lines are there")
+			G.Apply()
+			check(G.specLine.text:find("Protection|r (the spec picked on the BiS tab)", 1, true), "and the options say where from: " .. G.specLine.text)
+			B.db.pick[B.me] = "mage-arcane"
+			eq(G.Plan().spec.id, "paladin-holy", "another class looked at on BiS does not count")
+			B.db.pick[B.me], B.MyClass = was, class
+			G.Apply()
+		end
 		eq(G.ticks.spell.checked, true, "the ticks say what is shown"); eq(G.ticks.mit.checked, false, "and what is not"); eq(G.ticks.spell.enabled, false, "not mine to change while it is the recommended")
 		-- my own choice: begins as the recommended, then as ticked; kept for this character
 		G.Set("override", true)
@@ -6101,6 +6129,7 @@ end
 		[9006] = { "Mage Hat", "INVTYPE_HEAD", { ITEM_MOD_STAMINA_SHORT = 99 }, "Classes: Mage" },
 		[9007] = { "Worn Legs", "INVTYPE_LEGS", { ITEM_MOD_STAMINA_SHORT = 20 } },
 		[9008] = { "Maker's Goggles", "INVTYPE_HEAD", { ITEM_MOD_STAMINA_SHORT = 99 }, "Requires Engineering (150)" },
+		[9009] = { "Sun Shades", "INVTYPE_HEAD", { ITEM_MOD_STAMINA_SHORT = 99 }, "Requires Astral Perfect Victory" },
 		[9010] = { "Quest Helm", "INVTYPE_HEAD", { ITEM_MOD_STAMINA_SHORT = 25 } },
 		[9011] = { "Crafted Helm", "INVTYPE_HEAD", { ITEM_MOD_STAMINA_SHORT = 18 } },
 		[9012] = { "World Helm", "INVTYPE_HEAD", { ITEM_MOD_STAMINA_SHORT = 22 }, "Binds when equipped" },
@@ -6169,6 +6198,16 @@ end
 	local _, vsWorn = B.VsWorn(s, 9003); eq(g.d, vsWorn, "the listed helm: what it gains over the worn one, as the slot list says it"); GAIN = ("%+.1f"):format(g.d); eq(table.concat(g.slots, ","), "Head", "and the slot it changes")
 	eq(B.Gain(9002).best, true, "an item of my best set says so"); eq(B.Gain(9001).best, false, "one that is not, too")
 	eq(B.Gain(9006).no, true, "another class's is not for me");
+	do -- something else an item asks for: not mine while the game writes that line in red
+		eq(B.Item(9009).req, "Requires Astral Perfect Victory", "a requirement of the item's own is kept as the game words it"); eq(B.Item(9002).req, nil, "an item that asks for nothing has none")
+		eq(B.Gain(9009).no, nil, "no colour told: taken as met")
+		local was = X.env.C_TooltipInfo
+		X.env.C_TooltipInfo = { GetItemByID = function(id) return { lines = { { leftText = "Sun Shades" }, { leftText = "Requires Astral Perfect Victory", leftColor = { r = 1, g = 0.125, b = 0.125 } } } } end }
+		eq(B.Unmet(9002, "Requires Astral Perfect Victory"), true, "written in red: not met")
+		X.env.C_TooltipInfo = { GetItemByID = function(id) return { lines = { { leftText = "Requires Astral Perfect Victory", leftColor = { r = 1, g = 1, b = 1 } } } } end }
+		eq(B.Unmet(9003, "Requires Astral Perfect Victory"), false, "in white: met")
+		X.env.C_TooltipInfo = was
+	end
 	do -- a profession's own gear: with the profession only
 		eq(B.Item(9008).skill, "Engineering", "the profession an item asks for is read off its tooltip"); eq(B.Item(9008).skillAt, 150, "and how much of it")
 		eq(B.Gain(9008).no, true, "goggles are not for one who is no engineer")
@@ -6317,8 +6356,8 @@ end
 	check(next(older.facts) == nil, "from an older one, all of it")
 	local four = { factsV = 4, armorRead = true, facts = { [1] = { loc = "INVTYPE_NECK", s = { hit = 1, crit = 2 } }, [2] = { loc = "INVTYPE_NECK", s = { hit = 1, shit = 3 } }, [3] = false } }
 	X.DT.Bis.Upgrade(four)
-	check(next(four.facts) == nil and four.factsV == 6, "from version 4 too")
-	local noArmor = { factsV = 6, facts = { [1] = { class = 4, sub = 4, s = { sta = 5 } }, [2] = { class = 4, sub = 4, s = { armor = 400 } },
+	check(next(four.facts) == nil and four.factsV == 7, "from version 4 too")
+	local noArmor = { factsV = 7, facts = { [1] = { class = 4, sub = 4, s = { sta = 5 } }, [2] = { class = 4, sub = 4, s = { armor = 400 } },
 		[3] = { class = 4, sub = 0, s = { sta = 5 } } } }
 	X.DT.Bis.Upgrade(noArmor)
 	check(noArmor.facts[1] == nil and noArmor.facts[2] and noArmor.facts[3] and noArmor.armorRead, "a plate piece read with no armor is learned anew, once")
@@ -6426,6 +6465,22 @@ end
 	local text = B.check.text.text
 	check(text:find("Old Helm", 1, true) and text:find("Stamina 10", 1, true), "Check shows what was read of each item worn")
 	check(text:find("Defense 60", 1, true) and text:find("so 10 comes from talents", 1, true), "and what is left without gear")
+	do -- Simulate: the set of what is locked, and nothing else
+		local was = B.Locks
+		B.Locks = function() return {} end
+		B.Show("sim")
+		check(B.check.sim.text:find("Nothing is locked yet", 1, true), "Simulate with no lock says so")
+		B.Locks = function() return { [1] = 9003, [11] = 9004, [12] = 9004 } end
+		B.Show("sim")
+		local sim = B.check.sim.text
+		check(sim:find("Head|r  ", 1, true) and sim:find("Helm of the List", 1, true), "a locked item is listed in its slot: " .. sim)
+		check(sim:find("Ring 1|r  ", 1, true) and sim:find("Ring 2|r  ", 1, true) and select(2, sim:gsub("Band of Aim", "")) == 2, "two rings: a lock each, both counted")
+		check(sim:find("(3 of 17 slots)", 1, true) and sim:find("Stamina 40", 1, true) and sim:find("Hit %% 2"), "what the three give in all: the helm's stamina, the hit of both rings")
+		check(sim:find("Neck|r  |cff666666nothing locked", 1, true), "a slot with no lock is empty")
+		check(sim:find("Locked against worn", 1, true) and sim:find("Score for ", 1, true) and sim:find("what you wear: ", 1, true), "against what I wear, and its score")
+		check(sim:find("Defense|r  ", 1, true) and (sim:find("short|r", 1, true) or sim:find("reached|r", 1, true)), "and how it stands to the caps")
+		B.Locks = was
+	end
 	B.Show("weights")
 	eq(B.weights.rows.def.cap.text, "70", "Weights shows the cap"); eq(B.weights.rows.sta.w.text, "1", "and what a point is worth")
 	check(not B.weights.note.text:find("https://", 1, true) and B.weights.note.text:find("1.60.1", 1, true) and B.weights.note.text:find("changed by you", 1, true), "for which client, no source named")
@@ -6812,7 +6867,7 @@ end)()
 	S2.env.StaticPopupDialogs.DAWNTOOLS_SHARE.OnAccept()
 	for id in pairs(GEAR) do S2.uncached[id] = true; S2.DT.DB.Put("istat:" .. id, S1.DT.DB.Row("istat:" .. id).v) end
 	S2.DT.DB.Put("istat:48001", "3,\"INVTYPE_HEAD\",\"Old\",3,1,4,4,\"str=500\"") -- (a row of another shape: left alone)
-	S2.DT.DB.Put("istat:48777", "6,\"INVTYPE_NECK\",\"Liar\",3,1,4,0,\"sta=99999\"")
+	S2.DT.DB.Put("istat:48777", "7,\"INVTYPE_NECK\",\"Liar\",3,1,4,0,\"sta=99999\"")
 	S2.DT.DB.Put("istat:48778", "4,\"INVTYPE_NECK\",\"Older\",3,1,4,0,\"hit=1\"")
 	eq(S2.DT.Bis.Shared(48777), nil, "a row with a stat no item gives is not taken")
 	eq(S2.DT.Bis.Shared(48778), nil, "nor a row of a version before: it does not say what profession the item asks for")

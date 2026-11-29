@@ -15,8 +15,8 @@
 -- ponytail: no size setting (FPS has one): add when somebody wants it bigger.
 --
 -- Since 0.59.0 it is the Stats pane (the module keeps its name, "mitigation", for what is saved). What it shows
--- is what my spec cares about (G.Recommended): the spec is the talent tree with the most points, as the BiS tab
--- reads it, and the lines are the stats its BiS profile weighs (Data/BisProfiles.lua): the above for a tank
+-- is what my spec cares about (G.Recommended): the spec is the one picked on the BiS tab for this character,
+-- else the talent tree with the most points, as the BiS tab reads it, and the lines are the stats its BiS profile weighs (Data/BisProfiles.lua): the above for a tank
 -- only, then my hit, attack or ranged attack, spells, attributes; a stat the profile has a cap for is shown
 -- against it ("425 / 440"). Where the spec cannot be told (no talents yet, BiS off): the above, and the groups
 -- the class uses. With "choose myself" ticked (kept for each character: db.chars[me] = { override, show })
@@ -96,18 +96,25 @@ local function Mine()
 	return G.db.chars[key]
 end
 
--- my spec's BiS profile (the tree with the most points), or nil where it cannot be told
+-- my spec's BiS profile: the one picked on the BiS tab if it is of my class (a protection warrior levels with
+-- its points elsewhere), else the tree with the most points; nil where it cannot be told. Second: was it picked.
 local function Spec()
 	local B = DT.Bis
-	local ok, id = pcall(function() return B and B.Default and B.Default() end)
-	for _, p in ipairs(ok and id and DT.BisProfiles or {}) do
-		if p.id == id then return p end
+	local ok, id, pick, class = pcall(function()
+		return B.Default and B.Default(), B.db and B.db.pick and B.db.pick[B.me], B.MyClass and B.MyClass()
+	end)
+	if not ok then return nil end
+	for _, want in ipairs({ pick or false, id or false }) do
+		for _, p in ipairs(want and DT.BisProfiles or {}) do
+			if p.id == want and (want ~= pick or p.class == class) then return p, want == pick end
+		end
 	end
 end
 
 -- What my spec cares about: { mit = the mitigation lines and the bar, lines = { [line] = true }, caps = { [stat] = its cap }, spec = the profile }
 function G.Recommended()
-	local p, lines, caps, mit = Spec(), {}, {}, true
+	local p, picked = Spec()
+	local lines, caps, mit = {}, {}, true
 	if p then
 		local w = p.w or {}
 		local ranged = w.rap or w.rdps
@@ -131,7 +138,7 @@ function G.Recommended()
 			end
 		end
 	end
-	return { mit = mit, lines = lines, caps = caps, spec = p }
+	return { mit = mit, lines = lines, caps = caps, spec = p, picked = picked }
 end
 
 -- What is shown: what my spec cares about, or with "choose myself" the groups ticked, in full.
@@ -250,6 +257,7 @@ function G.Read(resist, want)
 	return r
 end
 
+local COLGAP = 16 -- (between the two columns)
 local function Pct(n) return n and ("%.1f%%"):format(n) or "?" end
 
 local function Draw()
@@ -260,15 +268,16 @@ local function Draw()
 	-- Groups of lines, a small gap between them. For a tank: all of the roll and its parts in their order; armor,
 	-- what a block takes off and defense. Then my own hit; the resistances; my attack, ranged attack, spells and
 	-- attributes, the lines the plan has. Only a line with a number is drawn. Under them the level it is all against.
+	-- A tank has two columns: by the bar what is taken off (and the resistances), right of it (side) the rest.
 	local groups = { { {}, {} } }
-	local function Group(rows)
+	local function Group(rows, side)
 		local any = false
 		for _, row in ipairs(rows) do
 			if row[2] then
 				if not any and groups[#groups][1][1] then groups[#groups + 1] = { {}, {} } end
 				any = true
 				local g = groups[#groups]
-				g[1][#g[1] + 1], g[2][#g[2] + 1] = row[1], row[2]
+				g[1][#g[1] + 1], g[2][#g[2] + 1], g.side = row[1], row[2], side
 			end
 		end
 	end
@@ -282,34 +291,45 @@ local function Draw()
 		Group(roll)
 		Group({ { "Armor", Pct(r.armor) }, { "Block value", r.bv and r.bv > 0 and Int(r.bv) or nil }, { "Defense", Of(Int(r.def), caps.def) } })
 	end
-	Group({ { "Hit", L.hit and Pct(r.hit) }, { "Hit bonus", L.hit and caps.hit and r.hitBonus and Of(("+%.1f"):format(r.hitBonus), caps.hit) or nil } })
 	local res = {}
 	for i, school in ipairs(r.res or {}) do res[i] = { "|cffb48cff" .. school[1] .. "|r", ("-%.1f%%"):format(school[2]) } end
 	Group(res)
-	Group({ { "Attack power", L.ap and Int(r.ap) }, { "Crit", L.crit and r.crit and Pct(r.crit) } })
-	Group({ { "Ranged AP", L.rap and Int(r.rap) }, { "Ranged crit", L.rcrit and r.rcrit and Pct(r.rcrit) } })
+	Group({ { "Hit", L.hit and Pct(r.hit) }, { "Hit bonus", L.hit and caps.hit and r.hitBonus and Of(("+%.1f"):format(r.hitBonus), caps.hit) or nil } }, true)
+	Group({ { "Attack power", L.ap and Int(r.ap) }, { "Crit", L.crit and r.crit and Pct(r.crit) } }, true)
+	Group({ { "Ranged AP", L.rap and Int(r.rap) }, { "Ranged crit", L.rcrit and r.rcrit and Pct(r.rcrit) } }, true)
 	Group({ { "Spell power", L.sp and Int(r.sp) }, { "Healing", L.heal and r.heal and (r.heal ~= r.sp or not L.sp) and Int(r.heal) or nil },
 		{ "Spell crit", L.scrit and r.scrit and Pct(r.scrit) },
 		{ "Spell hit", L.shit and r.shit and (caps.shit or r.shit > 0) and Of(("+%.1f"):format(r.shit), caps.shit) or nil },
-		{ "Mana / 5s", L.mp5 and r.mp5 and (r.mp5c and r.mp5c ~= r.mp5 and ("%d (%d)"):format(r.mp5, r.mp5c) or Int(r.mp5)) or nil } })
+		{ "Mana / 5s", L.mp5 and r.mp5 and (r.mp5c and r.mp5c ~= r.mp5 and ("%d (%d)"):format(r.mp5, r.mp5c) or Int(r.mp5)) or nil } }, true)
 	local attrs = {}
 	for _, a in ipairs(ATTR) do attrs[#attrs + 1] = { a[2], L[a[1]] and Int((r.attr or {})[a[1]]) } end
-	Group(attrs)
-	local height = 0
+	Group(attrs, true)
+	local two = false
+	for _, g in ipairs(groups) do two = two or (plan.mit and g.side) or false end
+	local left, wide = PAD + BAR + 6, 124 - 2 * PAD -- (where a column's names begin, and how wide it is to its numbers' end)
+	local tall = { 0, 0 }
 	for i = 1, math.max(#groups, #f.groups) do
 		local g, at = groups[i], f.groups[i] or f.Group()
 		f.groups[i] = at
+		local c = g and two and g.side and 2 or 1
+		at.col = g and c or nil
 		for k = 1, 2 do
 			at[k]:ClearAllPoints()
-			at[k]:SetPoint(k == 1 and "TOPLEFT" or "TOPRIGHT", f, k == 1 and "TOPLEFT" or "TOPRIGHT", k == 1 and PAD + BAR + 6 or -PAD, -PAD - height)
+			at[k]:SetPoint(k == 1 and "TOPLEFT" or "TOPRIGHT", f, "TOPLEFT", left + (c - 1) * (wide + COLGAP) + (k == 2 and wide or 0), -PAD - tall[c])
 			at[k]:SetText(g and table.concat(g[k], "\n") or "")
 			at[k]:SetShown(g ~= nil)
 		end
-		if g then height = height + #g[1] * LINE + GAP end
+		if g then tall[c] = tall[c] + #g[1] * LINE + GAP end
 	end
-	height = height - GAP
+	-- the level's line: under the rows, a gap between; with two columns under the second, by the first's side
+	local vs = r.held and 28 or 14
+	local height = tall[1] - GAP -- (the bar: as tall as the lines beside it)
+	f.cols = two and 2 or 1
 	f.vs:SetText("vs level " .. r.vs .. (r.held and "\n|cff888888as before the fight|r" or ""))
-	f:SetSize(BAR + 130, height + GAP + (r.held and 28 or 14) + 2 * PAD) -- (a gap and the level's line under the rows)
+	f.vs:ClearAllPoints()
+	f.vs:SetPoint("BOTTOM", f, two and "BOTTOMLEFT" or "BOTTOM", two and left + wide + COLGAP + wide / 2 or 0, PAD)
+	f.tall = two and math.max(height, tall[2] + vs) or height + GAP + vs
+	f:SetSize(BAR + 130 + (two and wide + COLGAP or 0), f.tall + 2 * PAD)
 	f.ground:SetHeight(math.max(height, 1))
 	f.ground:SetShown(plan.mit)
 	-- the bar: from the top, in the order of the roll
@@ -353,7 +373,7 @@ function G.Apply()
 	end
 	if G.specLine then
 		G.specLine:SetText(plan.override and "Shown now: your own choice, kept for this character."
-			or plan.spec and ("Shown now: what is recommended for |cffffffff%s|r (your talents)."):format(plan.spec.title or plan.spec.id)
+			or plan.spec and ("Shown now: what is recommended for |cffffffff%s|r (%s)."):format(plan.spec.title or plan.spec.id, plan.picked and "the spec picked on the BiS tab" or "your talents")
 			or "Shown now: by your class. Your spec could not be told (no talent points yet, or the BiS module is off).")
 	end
 end

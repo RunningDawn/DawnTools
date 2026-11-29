@@ -7,7 +7,9 @@ local _, DT = ...
 
 DT.CHANGELOG = {
 	{ "0.59.0", "2026-11-28", {
-		"Tools: Mitigation is now Stats. Under the mitigation lines it also shows your attack power and crit, ranged attack, spell power, healing, spell crit and hit, mana every 5 seconds, and your attributes. It shows what your spec cares about (read from your talents): a tank gets the mitigation lines, a healer healing, spell crit and mana, and so on, with caps shown as 425 / 440. Tick \"Choose myself\" in its options to pick the groups yourself, for that character.",
+		"BiS > Simulate: the set made of your locked items (lock on Gear: right-click an item of a slot's list; both rings and both trinkets take one): what it gives in all, against what you wear, its score and how it stands to the caps.",
+		"BiS: an item whose own requirement you do not meet (a red \"Requires ...\" line on its tooltip) is left out.",
+		"Tools: Mitigation is now Stats. Under the mitigation lines it also shows your attack power and crit, ranged attack, spell power, healing, spell crit and hit, mana every 5 seconds, and your attributes. It shows what your spec cares about (the spec picked on the BiS tab, else read from your talents): a tank gets the mitigation lines, a healer healing, spell crit and mana, and so on, with caps shown as 425 / 440. A tank's pane has two columns: mitigation by the bar, the rest beside it. Tick \"Choose myself\" in its options to pick the groups yourself, for that character.",
 		"BiS: gear that asks for a profession (Engineering goggles and the like) is left out unless you have that profession and enough of it.",
 		"BiS: a quest's reward is not recommended below the level its quest can be taken at (no more dungeon set pieces at level 7).",
 		"Settings > Data Sync: the report is in a box that scrolls and can be copied (click in it, Ctrl+A, Ctrl+C). The members heard are listed one to a line.",

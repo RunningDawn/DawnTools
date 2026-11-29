@@ -66,7 +66,7 @@ end
 
 local partial = {} -- [id] = an item whose tooltip never came: its stats as far as the game gave them, for this session
 local items, asked, askedAt = {}, {}, {} -- [id] = { id, loc, s, name, q, lvl, class, sub, only } or false (not gear); [id] = times asked, and when last
-local FACTS = 6 --(6: the profession an item asks for is kept) (the shape of what is kept in db.facts: raise it when BL.Stats counts something else, and every item is learned anew)
+local FACTS = 7 --(6: the profession an item asks for is kept; 7: and any other "Requires ..." line) (the shape of what is kept in db.facts: raise it when BL.Stats counts something else, and every item is learned anew)
 local RANGED = { INVTYPE_RANGED = true, INVTYPE_RANGEDRIGHT = true, INVTYPE_THROWN = true }
 -- the facts kept by an older version are all learned anew (the shape before 6 did not say what profession an item asks for)
 function B.Upgrade(db)
@@ -94,6 +94,8 @@ local UNIQUE = ITEM_UNIQUE or "Unique" -- ("Unique" and "Unique (2)": one to car
 local RACES = (ITEM_RACES_ALLOWED or "Races: %s"):match("^(.-)%%s") or "Races: "
 -- "Requires Theramore Expeditionary Force - Exalted": the game's own words, made a pattern (faction, standing)
 local REP = "^" .. (ITEM_REQ_REPUTATION or "Requires %s - %s"):gsub("[%(%)%.%+%-%*%?%[%]%^%$]", "%%%0"):gsub("%%s", "(.+)") .. "$"
+local REQUIRES = (ITEM_REQ_SKILL or "Requires %s"):match("^(.-)%%s") or "Requires "
+local LEVEL = "^" .. (ITEM_MIN_LEVEL or "Requires Level %d"):gsub("[%(%)%.%+%-%*%?%[%]%^%$]", "%%%0"):gsub("%%d", "%%d+") .. "$"
 -- "Requires Engineering (150)": a profession and how much of it (goggles, and what else only its makers may wear)
 local SKILL = "^" .. (ITEM_MIN_SKILL or "Requires %s (%d)"):gsub("[%(%)%.%+%-%*%?%[%]%^%$]", "%%%0"):gsub("%%s", "(.+)"):gsub("%%d", "(%%d+)") .. "$"
 
@@ -132,6 +134,8 @@ local function FactsOf(id, name, quality, minLevel, loc, icon, class, sub, lines
 		if faction then it.rep, it.repAt = faction, standing end
 		local skill, at = text:match(SKILL)
 		if skill then it.skill, it.skillAt = skill, tonumber(at) or 1 end
+		-- (anything else an item asks for, a feat of Forever's own for one: kept as the game words it, see Unmet)
+		if not faction and not skill and not it.req and text:sub(1, #REQUIRES) == REQUIRES and not text:match(LEVEL) then it.req = text end
 	end
 	return it
 end
@@ -149,7 +153,7 @@ local function RowText(it)
 	table.sort(words)
 	for i, word in ipairs(words) do words[i] = word .. "=" .. DBL.Pack({ it.s[word] }, 1) end
 	return DBL.Pack({ FACTS, it.loc, it.name, it.q, it.lvl, it.class, it.sub, table.concat(words, ";"), it.only, it.races,
-		it.rep, it.repAt, it.unique or false, it.boe or false, it.icon, it.skill, it.skillAt }, 17)
+		it.rep, it.repAt, it.unique or false, it.boe or false, it.icon, it.skill, it.skillAt, it.req }, 18)
 end
 B.RowText = RowText
 local function FromRow(id, text)
@@ -168,7 +172,7 @@ local function FromRow(id, text)
 	return { id = id, loc = v[2], name = Text(v[3]) or ("item " .. id), q = tonumber(v[4]) or 1, lvl = tonumber(v[5]) or 0,
 		class = tonumber(v[6]), sub = tonumber(v[7]), s = s, only = Text(v[9]), races = Text(v[10]), rep = Text(v[11]),
 		repAt = Text(v[12]), unique = v[13] == true or nil, boe = v[14] == true or nil, icon = tonumber(v[15]) or type(v[15]) == "string" and v[15] or nil,
-		skill = Text(v[16]), skillAt = tonumber(v[17]), shared = true }
+		skill = Text(v[16]), skillAt = tonumber(v[17]), req = Text(v[18]), shared = true }
 end
 -- a guildmate's row for the item, taken for this session (nil: none, or not of this shape)
 local function Shared(id)
@@ -378,6 +382,23 @@ end
 
 -- the lightest armor a tank of the class wears (armor subclass: 2 leather, 3 mail, 4 plate): plate from level 40
 local TANK_ARMOR = { WARRIOR = 4, PALADIN = 4, DRUID = 2 }
+-- Is a requirement of an item's own not met by me now: the game writes that line of its tooltip in red. Looked at
+-- once a minute an item. Where the game gives no colour: taken as met.
+local unmet = {}
+local function Unmet(id, text)
+	local u = unmet[id]
+	if u and Now() - u.at < 60 then return u.no end
+	local no = false
+	local ok, data = pcall(function() return C_TooltipInfo and C_TooltipInfo.GetItemByID and C_TooltipInfo.GetItemByID(id) end)
+	for _, line in ipairs(ok and type(data) == "table" and type(data.lines) == "table" and data.lines or {}) do
+		if TooltipUtil and TooltipUtil.SurfaceArgs then pcall(TooltipUtil.SurfaceArgs, line) end
+		local c = line.leftColor
+		if line.leftText == text and type(c) == "table" and (c.r or 0) > 0.9 and (c.g or 1) < 0.3 and (c.b or 1) < 0.3 then no = true end
+	end
+	unmet[id] = { at = Now(), no = no }
+	return no
+end
+B.Unmet = Unmet
 -- My skill in a profession, by its name as the game writes it: 0 without it. Read at most once a few seconds.
 local skills, skillsAt
 local function MySkill(name)
@@ -413,6 +434,7 @@ local function Usable(it, who, later)
 	if not later and B.QuestOnly(it.id) and B.QuestLevel(it.id) > who.level then return false end
 	-- (a profession's own gear: mine to wear with the profession, and now only with enough of it)
 	if it.skill and MySkill(it.skill) < (later and 1 or it.skillAt or 1) then return false end
+	if it.req and Unmet(it.id, it.req) then return false end -- (something else the item asks for, and I have not)
 	if it.only and not it.only:find(who.className, 1, true) then return false end
 	if it.races and who.race and not it.races:find(who.race, 1, true) then return false end -- (a faction's gear: Races: lists)
 	local V = DT.Market and DT.Market.View
@@ -1342,7 +1364,7 @@ local TOP_H, ROW_H = 58, 18
 local CLASS_ORDER = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
 local CLASS_ART = "Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES"
 local EMPTY_ART = "Interface\\PaperDoll\\UI-Backpack-EmptySlot"
-local VIEWS = { { "gear", "Gear" }, { "up", "Upgrades" }, { "extras", "Extras" }, { "weights", "Weights" }, { "check", "Check" } }
+local VIEWS = { { "gear", "Gear" }, { "up", "Upgrades" }, { "sim", "Simulate" }, { "extras", "Extras" }, { "weights", "Weights" }, { "check", "Check" } }
 local panel, status
 local frames, viewButtons, classButtons, specButtons = {}, {}, {}, {}
 local view, offset, picked = "gear", 0, 1 -- (picked: the row of ROWS whose items the middle lists)
@@ -1859,6 +1881,15 @@ function B.Why(arg)
 	local function Say(...) DT:Print("BiS %d: " .. select(1, ...), id, select(2, ...)) end
 	if c then Say("catalog: %s%s", tostring(c.kind[id] or "NOT in it"), c.boss[id] and (", dropped in " .. tostring(c.boss[id].name)) or "")
 	else Say("the item list is not read yet") end
+	do -- every gate it goes through, to see which one let it by
+		local phase = B.Phase() or { "pre", "Pre-raid", {} }
+		local e, d = c and c.entry[id], c and c.boss[id]
+		local facts = items[id] or (B.db.facts and B.db.facts[id]) or nil
+		Say("gates: looked at for level %d, phase %s; its boss's place counts now: %s; from a raid not ticked: %s; the other side's: %s",
+			B.ViewLevel(), tostring(phase[1]), d and tostring(RaidOk(phase, d)) or "no boss", e and tostring(B.FromRaid(id, phase)) or "?", e and tostring(B.OtherSide(e)) or "?")
+		Say("gates: only a quest gives it: %s (from level %d); sources in the item list: %s; asks for: %s",
+			tostring(B.QuestOnly(id)), B.QuestLevel(id), e and e.srcText or "none", facts and (facts.skill and (facts.skill .. " " .. tostring(facts.skillAt)) or facts.req or facts.rep or "nothing") or "?")
+	end
 	if c and not c.kind[id] then -- (why not: the item list's own type and sources for it)
 		local entry
 		for _, e in ipairs(DT.Item.All and DT.Item.All() or {}) do if e.id == id then entry = e break end end
@@ -2680,6 +2711,58 @@ function B.CheckText(s)
 	return table.concat(lines, "\n")
 end
 
+-- Simulate: the set made of the items locked (Gear: right-click an item of a slot's list), and nothing else: what
+-- it gives in all, against what I wear, its score for the spec and how it stands to the caps. A slot with no lock
+-- is empty. Two rings and two trinkets: a lock each (Ring 1 and Ring 2 are slots of their own).
+-- ponytail: a text, like Check; locking is done on Gear. Enchants and consumables are not in it, as in every score.
+function B.SimText(s)
+	local locks, gear, n = B.Locks(), {}, 0
+	local lines = { "|cffffd100The set of your locked items|r  |cff888888Lock an item on Gear: click a slot, then right-click an item of its list (each ring and each trinket slot takes one). A slot with no lock counts as empty here.|r", " " }
+	for r, row in ipairs(ROWS) do
+		local id = locks[r]
+		local it = id and B.Item(id)
+		if it then
+			n = n + 1
+			BL.Add(gear, StatsAt(it, r))
+			lines[#lines + 1] = ("|cffaaaaaa%s|r  %s  |cff888888%s|r"):format(row[1], Name(id), B.StatText(StatsAt(it, r)))
+		else
+			lines[#lines + 1] = ("|cffaaaaaa%s|r  |cff666666%s|r"):format(row[1], id and "not loaded yet" or "nothing locked")
+		end
+	end
+	if n == 0 then
+		lines[#lines + 1] = " "
+		lines[#lines + 1] = "|cffff8040Nothing is locked yet.|r"
+		return table.concat(lines, "\n")
+	end
+	local two = locks[15] and B.Item(locks[15])
+	if two and two.loc == "INVTYPE_2HWEAPON" and locks[16] then lines[#lines + 1] = "|cffff8040A two-hander and an off hand are both locked: both are counted, and cannot both be worn.|r" end
+	lines[#lines + 1] = " "
+	lines[#lines + 1] = ("|cffffd100Locked gear in all|r |cff888888(%d of %d slots)|r  %s"):format(n, #ROWS, B.StatText(gear))
+	if not s.foreign then
+		lines[#lines + 1] = "|cffffd100What you wear|r  " .. B.StatText(s.curGear)
+		local diff = {}
+		for _, word in ipairs(ORDER) do
+			local d = (gear[word] or 0) - (s.curGear[word] or 0)
+			if math.abs(d) > 0.005 then diff[#diff + 1] = ("%s%s%s %s|r"):format(d > 0 and "|cff40ff40" or "|cffff4040", d > 0 and "+" or "-", Fmt(math.abs(d)), LABEL[word]) end
+		end
+		lines[#lines + 1] = "|cffffd100Locked against worn|r  " .. (diff[1] and table.concat(diff, ", ") or "|cff888888the same|r")
+	end
+	lines[#lines + 1] = " "
+	local score = BL.Score(gear, s.base, s.prof)
+	lines[#lines + 1] = ("|cffffd100Score for %s|r  %s%s%s"):format(s.prof.title, Fmt(score),
+		not s.foreign and ("  |cff888888what you wear: %s|r"):format(Fmt(s.curScore or 0)) or "",
+		s.bis and s.bis.score and ("  |cff888888the recommended set: %s|r"):format(Fmt(s.bis.score)) or "")
+	local caps = {}
+	for word in pairs(s.prof.caps) do caps[#caps + 1] = word end
+	table.sort(caps)
+	for _, word in ipairs(caps) do
+		local cap, has = s.prof.caps[word].cap, (s.base[word] or 0) + (gear[word] or 0)
+		lines[#lines + 1] = ("|cffffd100%s|r  %s of %s  %s"):format(LABEL[word] or word, Fmt(has), Fmt(cap),
+			has >= cap - 1e-9 and "|cff40ff40reached|r" or ("|cffff8040%s short|r"):format(Fmt(cap - has)))
+	end
+	return table.concat(lines, "\n")
+end
+
 -- the enchants and consumables counted at the last level
 local EXTRA_ORDER = { "Back", "Chest", "Wrist", "Hands", "Feet", "Weapon", "Shield",
 	"flask", "agility", "strength", "attack", "armor", "health", "spell", "shadow", "fire", "frost", "intellect", "mana", "drink", "scroll", "food" }
@@ -2710,13 +2793,21 @@ end
 -- The bar on top, and the whole
 ---------------------------------------------------------------------------
 
-local BUILD = { gear = BuildGear, up = BuildUp, weights = BuildWeights, check = BuildCheck, extras = function(f)
+local BUILD = { gear = BuildGear, up = BuildUp, weights = BuildWeights, check = BuildCheck, sim = function(f)
+	check.sim = Text(f)
+	check.sim:SetPoint("TOPLEFT", 8, -4)
+	check.sim:SetWordWrap(true)
+	check.sim:SetSpacing(2)
+end, extras = function(f)
 	check.extras = Text(f)
 	check.extras:SetPoint("TOPLEFT", 8, -4)
 	check.extras:SetWordWrap(true)
 	check.extras:SetSpacing(2)
 end }
-local DRAW = { gear = DrawGear, up = DrawUp, weights = DrawWeights, check = function(f, s)
+local DRAW = { gear = DrawGear, up = DrawUp, weights = DrawWeights, sim = function(f, s)
+	check.sim:SetWidth(f:GetWidth() - 16)
+	check.sim:SetText(B.SimText(s))
+end, check = function(f, s)
 	check.text:SetWidth(f:GetWidth() - 16)
 	check.text:SetText(B.CheckText(s))
 end, extras = function(f, s)
