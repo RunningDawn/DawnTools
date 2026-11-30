@@ -163,6 +163,8 @@ local function BossDrops(out, item)
 	end
 end
 
+-- the rewards quest givers showed (me or a member), turned about: by[item] = { quests }; made anew when they change
+local seenIdx = {}
 -- [relation][kind asked about] = function(id) -> facts
 local TO = {
 	drops = { item = function(id)
@@ -186,6 +188,24 @@ local TO = {
 	rewards = { item = function(id)
 		local out = {}
 		Add(out, "quest", Ids(Q("item", id, "questRewards")), "questie")
+		-- (a quest the list of quests knows no reward of, Forever's own: what its giver showed says)
+		local seen = DT.Quest and DT.Quest.SeenAll and DT.Quest.SeenAll()
+		if seen and seen ~= seenIdx.of then
+			seenIdx.of, seenIdx.by = seen, {}
+			for quest, s in pairs(seen) do
+				for _, list in ipairs({ s.r or {}, s.c or {} }) do
+					for _, pair in ipairs(list) do
+						seenIdx.by[pair[1]] = seenIdx.by[pair[1]] or {}
+						table.insert(seenIdx.by[pair[1]], quest)
+					end
+				end
+			end
+		end
+		for _, quest in ipairs(seen and seenIdx.by[id] or {}) do
+			local known = false
+			for _, fact in ipairs(out) do known = known or fact.id == quest end
+			if not known then out[#out + 1] = { kind = "quest", id = quest, src = "guild" } end
+		end
 		return out
 	end },
 	makes = { item = function(id)

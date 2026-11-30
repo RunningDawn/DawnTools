@@ -218,6 +218,11 @@ function G.Read(resist, want)
 	end
 	local skill, bonus = Num(UnitDefense, "player")
 	r.def = Kept("def", skill and skill + (bonus or 0) or SkillDefense()) -- (the skill and what gear adds to it)
+	-- (a sheet that leaves the talents' defense out: added, as on the BiS tab)
+	if r.def and DT.Bis and DT.Bis.TalentLeft then
+		local ok, more = pcall(DT.Bis.TalentLeft, r.def)
+		if ok and type(more) == "number" then r.def = r.def + more end
+	end
 	-- (a client that says it neither way: five a level and the defense on what I wear now, as BiS reads
 	-- the gear. Talents, enchants and buffs are not in it. Not there while BiS is off)
 	if not r.def and DT.Bis and DT.Bis.WornDefense then

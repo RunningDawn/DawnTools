@@ -393,13 +393,15 @@ function I.Sources(e)
 		local zone, min, max = Zone(npc.zone), npc.min, npc.max
 		local level = max and max > 0 and (min == max and (" |cff888888level " .. max .. "|r") or (" |cff888888level " .. (min or max) .. "-" .. max .. "|r")) or ""
 		local name = npc.name or ("NPC " .. fact.id)
-		return { text = name .. level .. (zone and ("  |cff6699cc" .. zone .. "|r") or ""), npc = fact.id, name = name }
+		return { text = name .. level .. (zone and ("  |cff6699cc" .. zone .. "|r") or ""), npc = fact.id, name = name, zone = zone, mob = name, level = max and max > 0 and max or nil }
 	end
 	local drops = DBx.RelTo("drops", "item", e.id)
 	-- (a dungeon boss: with its chance, the stated one and what was seen)
 	Block("Dungeon bosses", DBx.Only(drops, "npc", "shipped"), function(fact)
 		local chance = DBx.ChanceText(fact)
-		return { text = ("%s  |cff6699cc%s|r%s"):format(fact.boss, fact.dungeon, chance ~= "" and ("  |cffffd100" .. chance .. "|r") or ""), npc = fact.id, name = fact.boss }
+		local npc = DBx.Get("npc", fact.id) or {}
+		return { text = ("%s  |cff6699cc%s|r%s"):format(fact.boss, fact.dungeon, chance ~= "" and ("  |cffffd100" .. chance .. "|r") or ""), npc = fact.id, name = fact.boss,
+			zone = fact.dungeon, mob = fact.boss, level = npc.max and npc.max > 0 and npc.max or nil }
 	end)
 	Block("Dropped by", DBx.Only(drops, "npc", "questie"), Npc)
 	Block("Sold by", DBx.Only(DBx.RelTo("sells", "item", e.id), "npc", "questie"), Npc)
@@ -412,7 +414,8 @@ function I.Sources(e)
 		return { text = DBx.Q("item", fact.id, "name") or ("item " .. fact.id) }
 	end)
 	local function Quest(fact)
-		return { text = DBx.Q("quest", fact.id, "name") or ("quest " .. fact.id), quest = fact.id }
+		local name = DBx.Q("quest", fact.id, "name") or ("quest " .. fact.id)
+		return { text = name, quest = fact.id, zone = Zone(tonumber(DBx.Q("quest", fact.id, "zoneOrSort"))), mob = name }
 	end
 	Block("Reward of the quest", DBx.RelTo("rewards", "item", e.id), Quest)
 	Block("Starts the quest", DBx.Rel("starts", "item", e.id), Quest)

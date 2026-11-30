@@ -201,7 +201,8 @@ end
 local RIGHT_W = RightOf(0)
 
 -- Where a recipe item comes from: a vendor (of my side, where there is one), else a mob that drops it, else a
--- quest. { kind = "buy" / "drop" / "quest", npc = id, name =, text = "Name  Zone", more = how many others,
+-- quest (a drop: a dungeon boss before any other mob). { kind = "buy" / "drop" / "quest", npc = id, name =, text = "Name  Zone", more = how many others,
+-- zone = its zone or dungeon, mob = the mob (a quest: its name), level = the mob's (the highest it comes at),
 -- quest = id, lines = every source, as the Items tab lists them }; nil for none known (or no QuestieDB).
 -- Read through the Items tab's own listing of an item's sources; kept for the session.
 -- ponytail: the first vendor of my side as QuestieDB lists them, not the nearest; a drop names one mob of
@@ -236,10 +237,11 @@ function Food.Source(scroll)
 		for _, l in ipairs(friendly and list or {}) do
 			if Friendly(l.npc) then line = l break end
 		end
-		found = { kind = kind, npc = line.npc, quest = line.quest, name = line.name or line.text, text = line.text, more = math.max(0, list.n - 1),
+		found = { kind = kind, npc = line.npc, quest = line.quest, name = line.name or line.text, text = line.text, more = math.max(0, list.n - 1), zone = line.zone, mob = line.mob, level = line.level,
 			foe = friendly and not Friendly(line.npc) or nil, lines = lines }
 	end
 	Pick("buy", by["Sold by"], true)
+	Pick("drop", by["Dungeon bosses"])
 	Pick("drop", by["Dropped by"])
 	Pick("quest", by["Reward of the quest"])
 	sources[scroll] = found or false
@@ -291,8 +293,8 @@ function Food.WhereFrame(row, width, right)
 end
 
 local KIND = { buy = "|cffffd100Buy|r", drop = "|cffff8040Drop|r", quest = "|cff66aaffQuest|r" }
--- the cell's words: "Buy 4s  Kira Cook  Booty Bay (+2)"
-local function WhereText(scroll, src)
+-- the cell's words: "Buy 4s  Kira Cook  Booty Bay (+2)"; short: without who and where ("Buy 4s (+2)")
+local function WhereText(scroll, src, short)
 	if not src then return "" end
 	local price = ""
 	if src.kind == "buy" then
@@ -301,7 +303,7 @@ local function WhereText(scroll, src)
 		copper = copper or (DT.VendorPrice and DT.VendorPrice[scroll])
 		price = " " .. (copper and DT.Money(copper) or "|cff888888price ?|r") .. (limited and " |cff888888(limited)|r" or "")
 	end
-	return KIND[src.kind] .. price .. "  " .. src.text .. (src.foe and " |cffff4040(other side)|r" or "") .. (src.more > 0 and (" |cff888888(+%d)|r"):format(src.more) or "")
+	return KIND[src.kind] .. price .. (short and "" or "  " .. src.text) .. (src.foe and " |cffff4040(other side)|r" or "") .. (src.more > 0 and (" |cff888888(+%d)|r"):format(src.more) or "")
 end
 Food.WhereText = WhereText
 local panel, side, search, countText, bar

@@ -412,8 +412,10 @@ local ROW_H, SIDE_W, TOP_H, SIDE_H = 18, 150, 28, 20
 local WHERE_W = 250
 -- (a column of width 0 takes what is left; the one of a width below 0 sits at the right edge, that wide)
 -- "Profit (AH)": made and sold on the auction house; "Profit (vendor)": made and sold to a vendor
-local CAMP_COLS = { { "Item", 180 }, { "Profession", 100 }, { "Skill", 116 }, { "Mats", 80, true }, { "Profit (AH)", 92, true }, { "Profit (vendor)", 104, true },
-	{ "This character", 90 }, { "Who can make it", 0 }, { "Where to get it", -WHERE_W } }
+-- (the Campsite has no "Profit (vendor)": in its place the recipe one learns it from, with that item's tooltip)
+-- and "Where to get it" in four: how (bought, dropped, a quest), its zone or dungeon, the mob's level, the mob
+local CAMP_COLS = { { "Item", 180 }, { "Profession", 100 }, { "Skill", 116 }, { "Mats", 80, true }, { "Profit (AH)", 92, true }, { "Recipe", 150 },
+	{ "Where", 84 }, { "Zone", 120 }, { "Lvl", 30, true }, { "Mob", 150 }, { "This character", 90 }, { "Who can make it", 0 } }
 -- (these begin with the most when first clicked; the others with the least)
 local DESC_FIRST = { ["Profit (AH)"] = true, ["Profit (vendor)"] = true, ["Profit (DE)"] = true, ["This character"] = true, ["Who can make it"] = true }
 local COLS = { { "Item", 196 }, { "Skill", 116 }, { "Mats", 80, true }, { "Profit (AH)", 92, true }, { "Profit (vendor)", 104, true }, { "Profit (DE)", 84, true }, { "This character", 90 }, { "Who can make it", 0 },
@@ -521,6 +523,14 @@ local function NewView(prof)
 				table.remove(row.sort, 6)
 				table.insert(row, 2, LINE_NAMES[r[1]] or "?")
 				table.insert(row.sort, 2, LINE_NAMES[r[1]] or "?")
+				row[6] = scroll and (row.scrollName or ("item " .. scroll)) or (GREY .. "trainer|r")
+				row.sort[6] = scroll and (row.scrollName or "") or "~~"
+				table.remove(row, 9)
+				table.remove(row.sort, 9)
+				for i, cell in ipairs({ scroll and F and F.WhereText(scroll, src, true) or not scroll and (GREY .. "trainer|r") or "", src and src.zone or "", src and src.level and tostring(src.level) or "", src and src.mob or "" }) do
+					table.insert(row, 6 + i, cell)
+					table.insert(row.sort, 6 + i, i == 1 and (src and src.kind or not scroll and "trainer" or "~~") or i == 3 and (src and src.level or 0) or cell ~= "" and cell or "~~")
+				end
 			end
 		end
 		return all, anyRead
@@ -576,7 +586,7 @@ local function NewView(prof)
 				fs:SetWidth(col[2] - 6)
 			elseif col[2] == 0 then
 				fs:SetPoint("LEFT", x, 0)
-				fs:SetPoint("RIGHT", -WHERE_W - 6, 0)
+				fs:SetPoint("RIGHT", -(prof.camp and 0 or WHERE_W) - 6, 0)
 			else
 				fs:SetPoint("RIGHT", -6, 0)
 				fs:SetWidth(-col[2] - 6)
@@ -587,6 +597,29 @@ local function NewView(prof)
 			x = x + math.max(0, col[2])
 		end
 		if DT.Food and DT.Food.WhereFrame then row.where = DT.Food.WhereFrame(row, WHERE_W, 0) end
+		if prof.camp and row.where then -- (the Campsite: over its columns of where)
+			row.where:ClearAllPoints()
+			row.where:SetPoint("TOPLEFT", row.pcols[7], "TOPLEFT", 0, 0)
+			row.where:SetPoint("BOTTOMRIGHT", row.pcols[10], "BOTTOMRIGHT", 0, 0)
+		end
+		if prof.camp then -- (over the Recipe column: the recipe's own tooltip, with what it is worth)
+			local hit = CreateFrame("Frame", nil, row)
+			hit:SetAllPoints(row.pcols[6])
+			hit:EnableMouse(true)
+			hit:SetScript("OnEnter", function(self)
+				local d = row.data
+				if not (d and d.scroll) then return end
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:SetHyperlink("item:" .. d.scroll)
+				GameTooltip:Show()
+			end)
+			hit:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			hit:SetScript("OnMouseUp", function(_, button)
+				local d = row.data
+				if d and d.scroll then DT:LinkClick(button, DT:GameItemLink(d.scroll, d.scrollName), d.scrollName, DT:ItemLink(d.scroll), d.scroll) end
+			end)
+			row.recipe = hit
+		end
 		row:EnableMouse(true)
 		row:SetScript("OnEnter", function(self)
 			local d = self.data

@@ -429,9 +429,8 @@ local function Usable(it, who, later)
 	if it.rep and TheirRep(it.rep) then return false end -- (the other faction's reputation: never mine to have)
 	if (it.q or 0) >= 5 then return false end -- (a legendary, Atiesh: nobody's pre-raid, nobody's plan)
 	if it.rep and Realistic() and not who.foreign and not B.RepOk(it) then return false end
-	if not later and it.lvl > who.level then return false end
-	-- (a quest's reward often asks no level of its wearer: not before its quest is to be had. B.QuestOnly, below)
-	if not later and B.QuestOnly(it.id) and B.QuestLevel(it.id) > who.level then return false end
+	-- (an item that asks no level of its wearer is not for any level: B.NeedLevel, below)
+	if not later and B.NeedLevel(it.id, it) > who.level then return false end
 	-- (a profession's own gear: mine to wear with the profession, and now only with enough of it)
 	if it.skill and MySkill(it.skill) < (later and 1 or it.skillAt or 1) then return false end
 	if it.req and Unmet(it.id, it.req) then return false end -- (something else the item asks for, and I have not)
@@ -842,12 +841,107 @@ local function Worn()
 	return cur, gear, whole -- (gear: of what has loaded; whole: all of it, so the sheet may be read against it)
 end
 
+-- A talent's text at the rank I have, as its tooltip words it (a tooltip of our own, never shown): for a client
+-- with the old talent calls. nil where it gives none.
+function B.TalentText(tab, i)
+	local tip = B.scanTip
+	if not tip then
+		tip = CreateFrame("GameTooltip", "DawnToolsScanTip", nil, "GameTooltipTemplate")
+		B.scanTip = tip
+	end
+	if type(tip.SetTalent) ~= "function" then return nil end
+	tip:SetOwner(UIParent, "ANCHOR_NONE")
+	if not pcall(tip.SetTalent, tip, tab, i) then return nil end
+	local out = {}
+	for n = 2, tip:NumLines() or 0 do
+		local line = _G["DawnToolsScanTipTextLeft" .. n]
+		local text = line and line:GetText()
+		if text and text:lower():find("^next rank") then break end
+		out[#out + 1] = text
+	end
+	return out[1] and table.concat(out, " ") or nil
+end
+
+-- The talents I have points in: { name, points, the most it takes, its text at that rank (nil: not read) } each.
+-- Forever 1.60.1 has no GetTalentInfo: its talents are a tree of traits (C_ClassTalents, C_Traits), and a trait
+-- says its own text for a rank. A client with the old calls is asked those.
+function B.TalentRows()
+	local rows = {}
+	if type(GetTalentInfo) == "function" then
+		for tab = 1, Num(GetNumTalentTabs) or 3 do
+			for i = 1, Num(GetNumTalents, tab) or 0 do
+				local ok, name, _, _, _, rank, max = pcall(GetTalentInfo, tab, i)
+				if ok and type(rank) == "number" and rank > 0 then rows[#rows + 1] = { name, rank, max, B.TalentText(tab, i) } end
+			end
+		end
+		return rows
+	end
+	if not (C_ClassTalents and C_ClassTalents.GetActiveConfigID and C_Traits and C_Traits.GetConfigInfo) then return rows end
+	local ok, err = pcall(function()
+		local cfg = C_ClassTalents.GetActiveConfigID()
+		local info = cfg and C_Traits.GetConfigInfo(cfg)
+		for _, tree in ipairs(info and info.treeIDs or {}) do
+			for _, id in ipairs(C_Traits.GetTreeNodes(tree) or {}) do
+				local node = C_Traits.GetNodeInfo(cfg, id)
+				local rank, entry = node and (node.activeRank or node.currentRank) or 0, node and node.activeEntry and node.activeEntry.entryID
+				if entry and rank > 0 then
+					local e = C_Traits.GetEntryInfo(cfg, entry)
+					local d = e and e.definitionID and C_Traits.GetDefinitionInfo(e.definitionID) or {}
+					local text = C_Traits.GetTraitDescription and C_Traits.GetTraitDescription(entry, rank)
+					if (text or "") == "" then text = d.overrideDescription or d.spellID and C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(d.spellID) end
+					rows[#rows + 1] = { d.overrideName or d.spellID and C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(d.spellID) or "?", rank, node.maxRanks, text ~= "" and text or nil }
+				end
+			end
+		end
+	end)
+	if not ok then rows.err = tostring(err) end
+	return rows
+end
+
+-- What my talents give the capped stats, for a profile: { s = { def =, hit =, ... }, list = { { name, s } },
+-- read = talents with points whose text was read, of = talents with points }.
+-- A warrior's Anticipation whose text cannot be read: 20 with all its points, a share with fewer (ponytail: by
+-- its English name; the 20 is Forever's, as a player told it).
+function B.Talents(id)
+	local out = { s = {}, list = {}, read = 0, of = 0 }
+	local rows = B.TalentRows()
+	if B.db then B.db.talentSeen = nil end -- (a record of an earlier version: gone)
+	for _, row in ipairs(rows) do
+		local name, rank, max, text = row[1], row[2], row[3], row[4]
+		out.of = out.of + 1
+		local s = text and BL.TalentStats(text, id) or {}
+		if text then out.read = out.read + 1
+		elseif name == "Anticipation" and B.MyClass() == "WARRIOR" and (tonumber(max) or 0) > 0 then s = { def = 20 * rank / max } end
+		if next(s) then
+			out.list[#out.list + 1] = { name, s }
+			BL.Add(out.s, s)
+		end
+	end
+	return out
+end
+-- ponytail: kept five seconds (the Stats pane asks often), not until the talents change
+function B.TalentDef()
+	local kept, now = B.talentKept, GetTime and GetTime() or 0
+	if not kept or now - kept.at >= 5 then
+		kept = { at = now, def = B.Talents().s.def or 0 }
+		B.talentKept = kept
+	end
+	return kept.def
+end
+-- The talents' defense that a defense read off the sheet lacks: all of it where the sheet has less above the
+-- level's and the worn gear's than the talents give, else none.
+function B.TalentLeft(def)
+	local _, gear = Worn()
+	local t = B.TalentDef()
+	return def - Level() * 5 - (gear.def or 0) < t and t or 0
+end
+
 -- For the Mitigation tool, on a client that does not say the defense: five a level and what is on the gear I wear
 -- now, read anew at every call (in a fight too: a shield or weapon changed there counts at once).
--- ponytail: talents, enchants and buffs that add defense are not in it: nothing on this client says them.
+-- ponytail: enchants and buffs that add defense are not in it: nothing on this client says them.
 function B.WornDefense()
 	local _, gear = Worn()
-	return Level() * 5 + (gear.def or 0)
+	return Level() * 5 + (gear.def or 0) + B.TalentDef()
 end
 
 -- The capped stats without gear. Kept per character, as it cannot be read in a fight.
@@ -1053,6 +1147,12 @@ function B.Compute()
 	s.base = {}
 	for word, n in pairs(own) do s.base[word] = n end
 	if not s.foreign and moved ~= 0 then s.base.def = math.max(0, (own.def or 0) + moved) end
+	-- (my talents: what they give a capped stat, where the sheet leaves it out: less in it, above the level's own
+	-- defense, than the talent gives. ponytail: enchants worn that give that much of the stat would hide it)
+	s.talents = not s.foreign and B.Talents(prof.id) or nil
+	for word, n in pairs(s.talents and s.talents.s or {}) do
+		if (own[word] or 0) - (word == "def" and Level() * 5 or 0) < n then s.base[word] = (s.base[word] or 0) + n end
+	end
 	-- (at the last level: what consumables and buffs give a capped stat, as typed on the Weights view)
 	if s.who.level >= B.MAX_LEVEL then
 		for word, cap in pairs(prof.caps) do
@@ -1671,7 +1771,8 @@ local function Catalog()
 		if cls == 15 and instant then cls = select(6, instant(e.id)) end
 		if cls == 2 or cls == 4 then
 			local kind = c.boss[e.id] and "dungeon" or e.src["Quest reward"] and "quest" or ((DT.CraftSkill and DT.CraftSkill[e.id]) or e.src.Crafted) and "crafted"
-				or e.src.Drop and "boe" or e.src.Vendor and "vendor" or nil
+				or e.src.Drop and "boe" or e.src.Vendor and "vendor"
+				or #DT.DB.RelTo("rewards", "item", e.id) > 0 and "quest" or nil -- (a reward only a quest giver has shown)
 			if kind then
 				c.entry[e.id] = e
 				Add(e.id, kind)
@@ -1835,6 +1936,17 @@ function B.QuestOnly(id)
 	local e = c and c.entry[id]
 	return e and c.kind[id] == "quest" and not (e.src.Crafted or e.src.Vendor or e.src.Drop or (DT.CraftSkill and DT.CraftSkill[id])) or false
 end
+-- The level an item is for. What it asks of its wearer; where it asks nothing (a quest's reward; Forever's second
+-- dungeon set, sold for tokens: item level 55 to 65, no level asked): a quest's reward from when the earliest of
+-- its quests is to be had (B.QuestLevel), whatever else gives it; one no quest gives from five under its item level.
+-- ponytail: five under the item level is how the game's own items stand to the level they ask; not a fact of the item.
+function B.NeedLevel(id, it)
+	if (it.lvl or 0) > 0 then return it.lvl end
+	if B.QuestLevel(id) > 0 then return B.QuestLevel(id) end
+	local c = Catalog()
+	local e = c and c.entry[id]
+	return BL.LevelFor(e and e.ilvl or 0, B.MAX_LEVEL)
+end
 function B.Forget() otherSide, fromRaid, questAt, B.wheres = {}, {}, {}, {} end -- (Recalculate: asked anew)
 function Pool(who)
 	local c = Catalog()
@@ -1847,7 +1959,7 @@ function Pool(who)
 	for _, id in ipairs(c.ids) do
 		local it = items[id]
 		if it == nil and B.db.facts then it = B.db.facts[id] end
-		if it and it.lvl <= who.level and (c.kind[id] ~= "boe" or it.boe) and Usable(it, who) then
+		if it and B.NeedLevel(id, it) <= who.level and (c.kind[id] ~= "boe" or it.boe) and Usable(it, who) then
 			local d, e, ok = c.boss[id], c.entry[id], true
 			if d then
 				ok = RaidOk(phase, d)
@@ -1855,8 +1967,6 @@ function Pool(who)
 				if otherSide[id] == nil then otherSide[id] = B.OtherSide(e) end
 				if raided[id] == nil then raided[id] = (e.ilvl or 0) >= 58 and B.FromRaid(id, phase) or false end
 				ok = not otherSide[id] and not raided[id]
-				-- (a quest's reward that is to be had no other way: not before the quest is. One also made, sold or dropped is)
-				if ok and B.QuestOnly(id) then ok = B.QuestLevel(id) <= who.level end
 			end
 			if ok then out[#out + 1], ids[#ids + 1] = { id = id, kind = c.kind[id] }, id end
 		end
@@ -2718,9 +2828,15 @@ function B.CheckText(s)
 	lines[#lines + 1] = "|cffffd100Character sheet|r  " .. (next(sheet) and B.StatText(sheet) or "|cff888888not readable now|r")
 	local missing = {}
 	for _, word in ipairs(BASED) do
-		if not sheet[word] then missing[#missing + 1] = LABEL[word] end
+		if not sheet[word] and word ~= "def" then missing[#missing + 1] = LABEL[word] end
 	end
+	if next(sheet) and not sheet.def then lines[#lines + 1] = "|cffff8040The game does not say your defense: it is taken as five a level, what your gear gives and what your talents give. Enchants and buffs that add defense are not in it.|r" end
 	if next(sheet) and #missing > 0 then lines[#lines + 1] = "|cffff8040The game did not answer for: " .. table.concat(missing, ", ") .. " (counted as none without gear).|r" end
+	if s.talents then
+		local told = {}
+		for _, t in ipairs(s.talents.list) do told[#told + 1] = ("%s: %s"):format(t[1], B.StatText(t[2])) end
+		lines[#lines + 1] = ("|cffffd100Talents|r  %s  |cff888888(text read of %d of your %d talents; added where the sheet leaves them out)|r"):format(told[1] and table.concat(told, "; ") or "|cff888888none that gives a capped stat|r", s.talents.read, s.talents.of)
+	end
 	local def = s.base.def or 0
 	lines[#lines + 1] = ("|cffffd100Without gear|r  %s  |cff888888Defense: level %d gives %d, so %s comes from talents, racials and enchants.|r"):format(B.StatText(s.base), s.who.level, s.who.level * 5, Fmt(def - s.who.level * 5))
 	lines[#lines + 1] = "|cff888888Sheet less gear = without gear, for the capped stats. It should not move when you change an item: if it does, that item was read wrong.|r"
@@ -2925,7 +3041,8 @@ function B.SimSet(s, picks, plain)
 				local mark, got = B.SimMark(s, id, used)
 				-- (where it is from, also where I have it: greyed then, so what is left to fetch stands out)
 				local tag, where = B.SourceText(id, true)
-				local from = (tag == "Equipped" and "World Drop" or tag) .. (where ~= "" and "  " .. where or "")
+				-- (no source known is said so: not called a world drop)
+				local from = (tag == "Equipped" and "|cff888888not known|r" or tag) .. (where ~= "" and "  " .. where or "")
 				if got then from = "|cff555555" .. from:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") .. "|r" end
 				cells[2], cells[4], cells[5], cells.id = mark .. Name(id), from, "|cff888888" .. B.StatText(stats) .. "|r", id
 				local words = RowWords(r, it)
@@ -2985,6 +3102,88 @@ end
 -- are in it, and at the last level what the best enchants give a capped stat: both are taken out here, and what
 -- is locked and chosen is counted instead. ponytail: what the enchants I wear now give a capped stat stays in:
 -- nothing says which they are.
+function B.SimBase(s, w)
+	local base = {}
+	for word, n in pairs(s.base) do base[word] = n end
+	for _, word in ipairs(BASED) do
+		if base[word] and w and w.bonus[word] then base[word] = base[word] - w.bonus[word] end
+	end
+	for _, x in pairs(s.who.level >= B.MAX_LEVEL and s.extras or {}) do
+		for word, n in pairs(x.spell and x.s or {}) do
+			if s.prof.caps[word] and base[word] then base[word] = base[word] - n end
+		end
+	end
+	return base
+end
+
+-- The right column: what the locked set would make of me against a raid boss (level 63), beside what I am
+-- against it now. My numbers as the game says them now, less what the gear I wear gives, plus what the locked
+-- set and its chosen enchants give; then the Stats pane's own sums (Tools/Mitigation.lua).
+-- ponytail: the old game's rules, none seen on Forever: 2 armor an agility, 20 agility a percent of dodge (a
+-- rogue 14.5, a hunter 26.5), 20 strength a point of block value, 0.04% of dodge, parry and block a point of
+-- defense, 10 health a stamina. Enchants on what I wear now stay in (nothing says which they are); talents
+-- that raise a stat by a share of it are not followed. Attack power, crit and spells have no line yet.
+function B.SimStats(s, d, w)
+	local M = DT.Mitigation
+	if s.foreign or not w then return "|cff888888Another class's spec is picked: your own numbers are not its.|r" end
+	if d.n == 0 or not (M and M.Armor and M.Table and M.Miss) then return "" end
+	local base, all = B.SimBase(s, w), BL.Add(BL.Add({}, d.gear), d.ench)
+	local _, armor = Num(UnitArmor, "player")
+	local live = { armor = armor, dodge = Num(GetDodgeChance), parry = Num(GetParryChance), block = Num(GetBlockChance), bv = Num(GetShieldBlock), hp = Num(UnitHealthMax, "player") }
+	local attrs = { "str", "agi", "sta", "int", "spi" }
+	for i, word in ipairs(attrs) do
+		local _, total = Num(UnitStat, "player", i)
+		live[word] = total
+	end
+	if Fight() or not live.armor or not live.dodge then return "|cff888888Against a raid boss: your numbers cannot be read now (in a fight the game hides them).|r" end
+	local perDodge = ({ HUNTER = 26.5, ROGUE = 14.5 })[B.MyClass()] or 20
+	local function Shield(id)
+		local it = id and B.Item(id)
+		return it and it.loc == "INVTYPE_SHIELD" or false
+	end
+	-- (no shield worn now: a block begins at 5%, and what my defense over my level's gives)
+	local wornShield = Shield(s.cur[16])
+	local blockNow = wornShield and live.block or 5 + ((base.def or 0) + (w.gear.def or 0) - Level() * 5) * 0.04
+	local function At(gear, shield)
+		local function D(word) return (gear[word] or 0) - (w.gear[word] or 0) end
+		local r = { def = (base.def or 0) + (gear.def or 0) }
+		r.armorN = live.armor + D("armor") + 2 * D("agi")
+		r.armor = M.Armor(r.armorN, 63)
+		r.miss = math.max(0, 5 + (r.def - 315) * 0.04)
+		r.dodge = math.max(0, live.dodge + D("dodge") + D("def") * 0.04 + D("agi") / perDodge)
+		r.parry = math.max(0, (live.parry or 0) + D("parry") + D("def") * 0.04)
+		r.block = shield and math.max(0, (blockNow or 0) + D("block") + D("def") * 0.04) or 0
+		r.bv = shield and math.max(0, (wornShield and live.bv or 0) + D("bv") + D("str") / 20) or nil
+		r.shares, r.all = M.Table(r)
+		r.hitBonus = (base.hit or 0) + (gear.hit or 0)
+		r.hit = math.min(100, 100 - math.max(0, M.Miss(63 - s.who.level) - r.hitBonus))
+		r.hp = live.hp and live.hp + 10 * D("sta")
+		for _, word in ipairs(attrs) do r[word] = live[word] and live[word] + D(word) end
+		return r
+	end
+	local to, now = At(all, Shield(B.Locks()[16])), At(w.gear, wornShield)
+	local lines = { "|cffffd100Against a raid boss (level 63)|r  |cff888888with the locked set and its enchants; in grey what you wear now gives.|r", " " }
+	local function Row(label, key, fmt)
+		if to[key] then lines[#lines + 1] = ("|cffffd100%s|r  %s  |cff888888now %s|r"):format(label, fmt:format(to[key]), now[key] and fmt:format(now[key]) or "none") end
+	end
+	if s.prof.raw.role == "tank" then
+		Row("Missed, dodged, parried or blocked", "all", "%.1f%%")
+		Row("   Miss", "miss", "%.1f%%"); Row("   Dodge", "dodge", "%.1f%%"); Row("   Parry", "parry", "%.1f%%"); Row("   Block", "block", "%.1f%%")
+		Row("Block value", "bv", "%.0f"); Row("Defense", "def", "%.0f")
+		lines[#lines + 1] = " "
+	end
+	Row("Armor takes off", "armor", "%.1f%%"); Row("Armor", "armorN", "%.0f"); Row("Health", "hp", "%.0f")
+	if s.prof.w.hit then
+		lines[#lines + 1] = " "
+		Row("Your swings hit", "hit", "%.1f%%"); Row("Hit bonus", "hitBonus", "+%.1f")
+	end
+	lines[#lines + 1] = " "
+	for _, word in ipairs(attrs) do Row(LABEL[word] or word, word, "%.0f") end
+	lines[#lines + 1] = " "
+	lines[#lines + 1] = "|cff888888Worked out by the old game's rules from your numbers now, less the gear you wear, plus the locked set: not the game's own answer. Enchants on what you wear now stay counted; buffs on you now too. Attack power, crit and spells are not here yet.|r"
+	return table.concat(lines, "\n")
+end
+
 function B.SimText(s, d, w)
 	d = d or B.SimSet(s, B.Locks())
 	if w == nil then w = not s.foreign and B.SimSet(s, s.cur, true) or nil end
@@ -2997,16 +3196,7 @@ function B.SimText(s, d, w)
 	local locks = B.Locks()
 	local two = locks[15] and B.Item(locks[15])
 	if two and two.loc == "INVTYPE_2HWEAPON" and locks[16] then lines[#lines + 1] = "|cffff8040A two-hander and an off hand are both locked: both are counted, and cannot both be worn.|r" end
-	local base = {}
-	for word, n in pairs(s.base) do base[word] = n end
-	for _, word in ipairs(BASED) do
-		if base[word] and w and w.bonus[word] then base[word] = base[word] - w.bonus[word] end
-	end
-	for _, x in pairs(s.who.level >= B.MAX_LEVEL and s.extras or {}) do
-		for word, n in pairs(x.spell and x.s or {}) do
-			if s.prof.caps[word] and base[word] then base[word] = base[word] - n end
-		end
-	end
+	local base = B.SimBase(s, w)
 	local all = BL.Add(BL.Add({}, d.gear), d.ench)
 	lines[#lines + 1] = ("|cffffd100Locked gear in all|r |cff888888(%d of %d slots%s)|r  %s"):format(d.n, #ROWS, next(d.bonus) and ", its set bonuses counted" or "", B.StatText(d.gear))
 	if d.enchN > 0 then
@@ -3057,6 +3247,35 @@ end
 local SIM = { cols = { { "Slot", 62 }, { "Item", 196 }, { "Enchant or kit", 150 }, { "Where to get it", 190 }, { "Gives", 0 } },
 	h = 15, menuW = 520, menuH = 16, max = 24 } -- (a row's height; the list's width, its rows' height, and how many at most)
 B.SIM = SIM
+-- a column under the rows: a text that the wheel scrolls, by itself
+function SIM.Pane(f)
+	local scroll = CreateFrame("ScrollFrame", nil, f)
+	local child = CreateFrame("Frame", nil, scroll)
+	child:SetSize(1, 1)
+	scroll:SetScrollChild(child)
+	local text = Text(child)
+	text:SetPoint("TOPLEFT", 0, 0)
+	text:SetWordWrap(true)
+	text:SetSpacing(2)
+	text.scroll, text.child = scroll, child
+	-- (the text as wide as its column, the scrolled frame as tall as the text: at every drawing, and whenever
+	-- the window is resized, or the column is left blank until the view is drawn again)
+	function text.Fit(wide)
+		if not wide or wide <= 0 then return end
+		text:SetWidth(wide)
+		child:SetSize(wide, math.max(1, text:GetStringHeight() or 1))
+		scroll:UpdateScrollChildRect()
+		-- (where it was scrolled to, as far as the text still goes)
+		scroll:SetVerticalScroll(math.max(0, math.min(scroll:GetVerticalScroll() or 0, (text:GetStringHeight() or 0) - (scroll:GetHeight() or 0))))
+	end
+	scroll:SetScript("OnSizeChanged", function(_, wide) text.Fit(wide) end)
+	scroll:EnableMouseWheel(true)
+	scroll:SetScript("OnMouseWheel", function(self, delta)
+		local most = math.max(0, (text:GetStringHeight() or 0) - (self:GetHeight() or 0))
+		self:SetVerticalScroll(math.max(0, math.min(most, (self:GetVerticalScroll() or 0) - delta * 30)))
+	end)
+	return text
+end
 function SIM.Tip(self)
 	local m = self.mod
 	if not m then return end
@@ -3183,10 +3402,13 @@ function B.BuildSim(f)
 			check.simRows[r] = row
 		end
 	end
-	check.sim = Text(f)
-	check.sim:SetPoint("TOPLEFT", 8, -4 - (#ROWS + 1) * SIM.h - 8)
-	check.sim:SetWordWrap(true)
-	check.sim:SetSpacing(2)
+	-- (under the rows two columns, each scrolled by itself: the set's sums, and what it makes against a boss)
+	local top = -4 - (#ROWS + 1) * SIM.h - 8
+	check.sim, check.simStats = SIM.Pane(f), SIM.Pane(f)
+	check.sim.scroll:SetPoint("TOPLEFT", 8, top)
+	check.sim.scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOM", -8, 4)
+	check.simStats.scroll:SetPoint("TOPLEFT", f, "TOP", 8, top)
+	check.simStats.scroll:SetPoint("BOTTOMRIGHT", -8, 4)
 end
 function B.DrawSim(f, s)
 	local d = B.SimSet(s, B.Locks())
@@ -3196,8 +3418,12 @@ function B.DrawSim(f, s)
 		row.id = cells.id
 		row.pick:SetShown(cells.can and true or false)
 	end
-	check.sim:SetWidth(f:GetWidth() - 16)
-	check.sim:SetText(B.SimText(s, d))
+	local w = not s.foreign and B.SimSet(s, s.cur, true) or nil
+	local wide = (f:GetWidth() or 0) / 2 - 16
+	for text, says in pairs({ [check.sim] = B.SimText(s, d, w), [check.simStats] = B.SimStats(s, d, w) }) do
+		text:SetText(says)
+		text.Fit(wide)
+	end
 end
 
 end

@@ -6,6 +6,16 @@
 local _, DT = ...
 
 DT.CHANGELOG = {
+	{ "0.60.0", "2026-11-30", {
+		"Craft, Campsite: \"Where to get it\" is four columns now: Where (bought, dropped, a quest), Zone (the zone or dungeon), Lvl (the mob's level), Mob (who drops or sells it; for a quest its name). A recipe a dungeon boss drops names the boss before any other mob.",
+		"Craft, Campsite: the \"Profit (vendor)\" column is gone; in its place \"Recipe\": the item a recipe is learned from. Hover it for that recipe's tooltip (and what it sells for).",
+		"BiS, Simulate: under the rows two columns, each scrolled by itself with the mouse wheel (and fitted anew when the window is resized). Left as before; right is new: what the locked set would make of you against a raid boss (level 63), beside what you wear now: the roll (miss, dodge, parry, block), armor, block value, defense, health, hit, attributes.",
+	} },
+	{ "0.59.1", "2026-11-29", {
+		"BiS: what your talents give toward a cap (hit, spell hit, defense, expertise) is read from the talents themselves and counted where the character sheet leaves it out; Check lists them.",
+		"BiS: an item that asks no level of its wearer but is made for a high one (the second dungeon set: Heroism, Sorcerer's...) is no longer offered to a low character: it counts from the level its earliest quest opens at, or, where no quest gives it, from five levels under its item level (never above 60).",
+		"BiS: an item only a quest giver has shown as a reward (you or a guild member saw it) counts as a quest reward, no longer as a world drop or as nothing; Simulate says \"not known\" where no source is known.",
+	} },
 	{ "0.59.0", "2026-11-28", {
 		"BiS > Simulate: the set made of your locked items (lock on Gear: right-click an item of a slot's list; both rings and both trinkets take one): in columns, each item marked as worn, yours but not worn, or not yours yet, and where to get it (greyed once you have it). Click a slot's enchant to choose an enchant or armor kit for it from a list. Under the rows: what it all gives, set bonuses (the ones that hold are counted), what else the items do, against what you wear, its score and how it stands to the caps.",
 		"BiS > Simulate: what the game tells of an enchant or kit is kept, so the list no longer loads anew at each login.",

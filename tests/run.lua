@@ -497,8 +497,8 @@ local METHODS = {
 	Frame = FRAME, Button = BUTTON,
 	CheckButton = Methods(BUTTON, "SetChecked GetChecked GetCheckedTexture GetDisabledCheckedTexture"),
 	EditBox = Methods(FRAME, "SetText GetText SetAutoFocus SetNumeric SetFocus ClearFocus HasFocus SetMultiLine SetFontObject"),
-	ScrollFrame = Methods(FRAME, "SetScrollChild"),
-	FontString = Methods(REGION, "SetText GetText SetJustifyH SetWordWrap SetTextColor SetSpacing SetFont SetShadowColor SetShadowOffset GetStringWidth"),
+	ScrollFrame = Methods(FRAME, "SetScrollChild SetVerticalScroll GetVerticalScroll UpdateScrollChildRect"),
+	FontString = Methods(REGION, "SetText GetText SetJustifyH SetWordWrap SetTextColor SetSpacing SetFont SetShadowColor SetShadowOffset GetStringWidth GetStringHeight"),
 	Texture = Methods(REGION, "SetColorTexture SetTexture SetTexCoord SetAtlas SetSnapToPixelGrid SetTexelSnappingBias SetBlendMode SetRotation SetVertexColor"),
 	GameTooltip = Methods(FRAME, "SetOwner AddLine AddDoubleLine GetItem SetHyperlink ClearLines SetUnit NumLines"),
 	Slider = Methods(FRAME, "SetOrientation SetMinMaxValues SetValue GetValue SetValueStep SetObeyStepOnDrag SetThumbTexture"),
@@ -2729,11 +2729,44 @@ end)()
 		if d.spell == 1229432 then tent = d elseif d.spell == 1229737 then fire = d end
 	end
 	eq(tent[2], "Leatherworking", "each with its profession, in a column of its own"); eq(fire[2], "Cooking", "Cooking's campfire among them")
+	do -- where to get it, in three columns
+		check(camp.heads[7].text.text:find("Where", 1, true) and camp.heads[8].text.text:find("Zone", 1, true) and camp.heads[9].text.text:find("Lvl", 1, true) and camp.heads[10].text.text:find("Mob", 1, true) and #camp.heads == 12, "their headings")
+		local any, trained
+		for _, d in ipairs(camp.list) do
+			check(#d == 12 and #d.sort == 12 and type(d.sort[9]) == "number", "a cell and a sorting for each column; the level sorts as a number")
+			if d.src then
+				any = true
+				check(d[7] ~= "" and not d[7]:find(d.src.name or "~", 1, true) and d[8] == (d.src.zone or "") and d[9] == (d.src.level and tostring(d.src.level) or "") and d[10] == (d.src.mob or "") and not d[10]:find("level", 1, true), "how; its zone; its level, a number alone; its mob: " .. d[7] .. " / " .. d[8] .. " / " .. d[9] .. " / " .. d[10])
+			elseif not d.scroll then
+				trained = d[7]
+			end
+		end
+		check(trained == nil or trained:find("trainer", 1, true), "taught by a trainer: said so")
+		local I = P1.DT.Item
+		if I and I.Sources then
+			for _, line in ipairs(I.Sources({ id = 0, src = {} })) do check(line.head == nil, "(nothing known of no item)") end
+		end
+	end
+	do -- the Recipe column, where the others have "Profit (vendor)"
+		check(camp.heads[6].text.text:find("Recipe", 1, true), "its heading")
+		local withScroll, row
+		for _, d in ipairs(camp.list) do withScroll = withScroll or (d.scroll and d) end
+		for _, r in ipairs(camp.rows) do row = row or (r.data and r.data.scroll and r) end
+		check(withScroll and withScroll[6] == (withScroll.scrollName or ("item " .. withScroll.scroll)), "a recipe learned from an item: that item's name")
+		if row then
+			local tipped
+			local was = P1.env.GameTooltip.SetHyperlink
+			P1.env.GameTooltip.SetHyperlink = function(_, link) tipped = link end
+			row.recipe.scripts.OnEnter(row.recipe)
+			P1.env.GameTooltip.SetHyperlink = was
+			eq(tipped, "item:" .. row.data.scroll, "hovering it shows the recipe's tooltip, not the made item's")
+		end
+	end
 	check(tent[3]:find("|cffffff0020|r", 1, true), "then its skill band, and the rest as on the other tabs")
-	eq(tent[7], "|cff888888?|r", "a profession never opened on this character: a question")
+	eq(tent[11], "|cff888888?|r", "a profession never opened on this character: a question")
 	for _, d in ipairs(Craft.views[129].list) do check(not Craft.IsCamp(d.spell), "(none of them on its profession's own tab)") end
 	local firstAidCamp = false
-	for _, d in ipairs(camp.list) do firstAidCamp = firstAidCamp or (d.spell == 1230117 and d[7] ~= "|cff888888?|r") end
+	for _, d in ipairs(camp.list) do firstAidCamp = firstAidCamp or (d.spell == 1230117 and d[11] ~= "|cff888888?|r") end
 	eq(firstAidCamp, true, "one of a profession whose window was read says known or missing")
 	camp.heads[2].scripts.OnClick(camp.heads[2])
 	eq(camp.list[1][2], "Alchemy", "a click on Profession sorts by it")
@@ -4441,6 +4474,11 @@ do
 		Quest.chain.Raise = nil
 		-- what a member saw counts the same, for a quest I never saw (a row of the store)
 		B2.DT.DB.Put("qreward:104", B2.DT.DBLogic.Pack({ 0, 0, 5, { 600, 1 }, {} }, 5))
+		do -- a reward a quest giver showed counts as that quest's, though the list of quests does not say so
+			local found = false
+			for _, f in ipairs(B2.DT.DB.RelTo("rewards", "item", 600)) do found = found or (f.kind == "quest" and f.id == 104) end
+			check(found, "an item a quest giver showed is a reward of that quest")
+		end
 		local shipped = Quest.Rewards({ id = 104, name = "Q104", level = 5 })
 		eq(shipped.seen, true, "a quest in the store is known"); eq(shipped.money, 0, "no money is an answer too"); eq(shipped.items[1].id, 600, "its item")
 		e.GetQuestID = nil
@@ -5156,6 +5194,12 @@ do
 	eq(lines(col(1)), 11, "unticked: gone")
 	e.UnitDefense = function() return 300, 12 end
 	eq(G.Read().def, 312, "defense: the skill and what gear adds")
+	do
+		local was = A.DT.Bis.TalentLeft
+		A.DT.Bis.TalentLeft = function(def) return def == 312 and 20 or 0 end
+		eq(G.Read().def, 332, "and what the talents give, where the sheet leaves it out")
+		A.DT.Bis.TalentLeft = was
+	end
 	do -- (a client that does not say it: as the BiS tab has it)
 		local was = A.DT.Bis.WornDefense
 		e.UnitDefense = nil
@@ -6477,6 +6521,23 @@ end
 		check(rows[1][1].text:find("Head", 1, true) and rows[1][2].text:find("Helm of the List", 1, true), "a locked item is listed in its slot: " .. rows[1][2].text)
 		check(rows[11][2].text:find("Band of Aim", 1, true) and rows[12][2].text:find("Band of Aim", 1, true), "two rings: a lock each")
 		check(sim:find("(3 of 17 slots)", 1, true) and sim:find("Stamina 40", 1, true) and sim:find("Hit %% 2"), "what the three give in all: the helm's stamina, the hit of both rings")
+		do -- the right column: against a raid boss
+			local st = B.State()
+			local d, w = B.SimSet(st, B.Locks()), B.SimSet(st, st.cur, true)
+			local role = st.prof.raw.role
+			st.prof.raw.role = "tank"
+			check(B.SimStats(st, d, w):find("cannot be read", 1, true), "numbers the game does not give: said so")
+			e.UnitArmor, e.GetDodgeChance, e.GetParryChance, e.GetBlockChance, e.GetShieldBlock, e.UnitHealthMax = function() return 0, 4000 end, function() return 10 end, function() return 8 end, function() return 0 end, function() return 0 end, function() return 5000 end
+			e.UnitStat = function(_, i) return 0, 100 + i end
+			local text = B.SimStats(st, d, w)
+			local sta = (d.gear.sta or 0) - (w.gear.sta or 0)
+			check(text:find("level 63", 1, true) and text:find("Dodge|r  10.4%  |cff888888now 10.0%", 1, true) and text:find("Block|r  0.0%", 1, true), "the roll: ten more defense, 0.4% more dodge; no shield locked, no block: " .. text)
+			check(text:find(("Health|r  %d  |cff888888now 5000"):format(5000 + 10 * sta), 1, true), "health: ten a point of stamina the set has over what is worn")
+			check(text:find(("Armor takes off|r  %.1f%%"):format(X.DT.Mitigation.Armor(4000 + (d.gear.armor or 0) - (w.gear.armor or 0) + 2 * ((d.gear.agi or 0) - (w.gear.agi or 0)), 63)), 1, true), "armor against a level 63")
+			check(B.check.simStats and B.check.simStats.child and B.check.sim.scroll, "two columns, each its own to scroll")
+			e.UnitArmor, e.GetDodgeChance, e.GetParryChance, e.GetBlockChance, e.GetShieldBlock, e.UnitHealthMax, e.UnitStat = nil, nil, nil, nil, nil, nil, nil
+			st.prof.raw.role = role
+		end
 		check(rows[2][2].text:find("nothing locked", 1, true) and rows[2].pick.shown == false and rows[2][4].text == "", "a slot with no lock is empty: nothing to enchant, nowhere to go")
 		check(rows[1][2].text:find("ReadyCheck", 1, true) and rows[1][4].text ~= "" and rows[1][5].text:find("Stamina 40", 1, true), "in columns: its mark, where it is from, what it gives: " .. rows[1][4].text)
 		eq(rows[1].pick.shown, true, "a helm may take an enchant"); eq(rows[1].id, 9003, "and the row knows its item, for the tooltip")
@@ -6588,6 +6649,12 @@ end
 				eq(U({ "Permanently adds 1% dodge to a leg or head slot item." }).dodge, 1, "a percent of dodge")
 				eq(U({ "Permanently enchant a shield to give +2% chance to block." }).block, 2, "of block")
 				eq(U({ "Permanently enchant a melee weapon so that often when attacking in melee it heals for 75 to 125 and increases Strength by 100 for 15 sec." }).str, nil, "a proc counts nothing")
+			end
+			do -- an item that asks no level: for five under its item level, never above the last level
+				local F = X.DT.BisLogic.LevelFor
+				eq(F(55, 60), 50, "item level 55: from level 50"); eq(F(65, 60), 60, "item level 65: the last level"); eq(F(78, 60), 60, "a raid's item level: still the last level, not one beyond it")
+				eq(F(3, 60), 0, "a low one: any level"); eq(F(nil, 60), 0, "none known: any level")
+				eq(B.NeedLevel(1, { lvl = 30 }), 30, "an item that asks a level: that level")
 			end
 			B.SIM.max = 1
 			B.SimMenu(1, rows[1].pick)
@@ -7229,6 +7296,45 @@ end)()
 	B.SetLevel(nil)
 	e.UnitDefense = nil; B.db.base = {}; B.Stale(); step(3)
 	check(Defense():find("200/200 +0", 1, true) and Defense():find("200 / 340", 1, true), "a client that does not say the skill: what the tab works out: " .. tostring(Defense()))
+	e.GetNumTalentTabs, e.GetNumTalents, e.GetTalentInfo = function() return 3 end, function() return 2 end, function(tab, i) return tab == 3 and i == 2 and "Anticipation" or "Other", "", 1, 1, 3, 5 end
+	eq(B.TalentDef(), 12, "Anticipation: three of five points, twelve of its twenty")
+	check(B.TalentLeft(B.WornDefense() - 12) == 12 and B.TalentLeft(B.WornDefense()) == 0, "what a sheet's defense lacks of it: all or none")
+	do -- a talent's own words
+		local T = X.DT.BisLogic.TalentStats
+		eq(T("Increases your Defense skill by 20.").def, 20, "defense"); eq(T("Increases your chance to hit with melee weapons by 3%.").hit, 3, "melee hit"); eq(T("Increases your chance to hit with melee weapons by 3%.").shit, nil, "not the spells'")
+		local both = T("Increases your chance to hit with melee attacks and spells by 2%.")
+		check(both.hit == 2 and both.shit == 2, "both"); eq(T("Increases your chance to hit with spells by 4%.").hit, nil, "spells only")
+		eq(T("Reduces the chance that the opponent can resist your Frost and Fire spells by 6%.", "mage-fire").shit, 6, "a school's, for its spec")
+		eq(T("Reduces the chance that the opponent can resist your Arcane spells by 10%.", "mage-fire").shit, nil, "not for another's")
+		eq(T("Reduces the chance for enemies to resist your Affliction spells by 10%.", "warlock-affliction").shit, 10, "a tree's"); eq(T("Reduces your target's chance to resist your spells by 3%.", "priest-holy").shit, 3, "all spells")
+		eq(next(T("Increases your chance to resist Stun effects by 15%.")), nil, "what I resist is none of it")
+		local was = B.TalentText
+		B.TalentText = function(tab, i) return tab == 3 and i == 2 and "Increases your Defense skill by 9." or "Increases your chance to hit with melee weapons by 2%." end
+		local t = B.Talents("warrior-fury")
+		check(t.s.def == 9 and t.s.hit == 10 and t.read == 6 and t.of == 6, "read off the talents: the text's own number, not the twenty; each talent with points counted")
+		B.Stale(); step(3)
+		check(B.CheckText(B.State()):find("Anticipation: Defense 9", 1, true), "and Check names them: " .. B.CheckText(B.State()))
+		B.TalentText = was
+	end
+	B.db.base = {}; B.Stale(); step(3)
+	check(Defense():find("212 / 340", 1, true), "a sheet without the talent: it is added: " .. tostring(Defense()))
+	e.UnitDefense = function() return 200, 12 end; B.db.base = {}; B.Stale(); step(3)
+	check(Defense():find("212 / 340", 1, true), "a sheet with the talent in it: not counted twice: " .. tostring(Defense()))
+	e.GetNumTalentTabs, e.GetNumTalents, e.GetTalentInfo, e.UnitDefense = nil, nil, nil, nil
+	do -- a client whose talents are a tree of traits
+		e.C_ClassTalents = { GetActiveConfigID = function() return 7 end }
+		e.C_Traits = { GetConfigInfo = function() return { treeIDs = { 1 } } end, GetTreeNodes = function() return { 11, 12, 13 } end,
+			GetNodeInfo = function(_, id) return { activeRank = id == 13 and 0 or 5, maxRanks = 5, activeEntry = { entryID = id } } end,
+			GetEntryInfo = function(_, id) return { definitionID = id } end,
+			GetDefinitionInfo = function(id) return { overrideName = id == 11 and "Anticipation" or "Other" } end,
+			GetTraitDescription = function(id, rank) return id == 11 and ("Increases your Defense skill by %d."):format(rank * 4) or "Does a thing." end }
+		local t = B.Talents("warrior-protection")
+		check(t.s.def == 20 and t.of == 2 and t.read == 2 and t.list[1][1] == "Anticipation", "its traits with points are read, each by its own text at its rank")
+		e.C_Traits.GetNodeInfo = function() error("no") end
+		eq(B.Talents("warrior-protection").of, 0, "a call that fails: none, and no error")
+		e.C_ClassTalents, e.C_Traits = nil, nil
+	end
+	B.talentKept = nil
 	leave(X)
 	for id in pairs(GEAR) do ITEMS[id] = nil end
 end)()

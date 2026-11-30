@@ -152,6 +152,34 @@ local EXTRA = {
 	{ NUM .. "%% haste", "haste" }, { NUM .. "%% attack and casting speed", "haste" },
 	schools = { "arcane", "fire", "frost", "nature", "shadow", "holy" },
 }
+-- The level an item that asks none is for, by its item level: five under it, and never above the last level
+-- (item level 65 and up is for the last level, not for one that does not exist).
+function BL.LevelFor(ilvl, last) return math.max(0, math.min(last, (ilvl or 0) - 5)) end
+
+-- What a talent's text gives a capped stat: { def =, hit =, shit =, exp = }. id: the profile's ("mage-fire"): a
+-- talent for some spells only ("your Frost and Fire spells") counts where one of its words is in the id.
+-- ponytail: English wording; "with two-handed weapons" and the like are not told apart from all melee.
+function BL.TalentStats(text, id)
+	local s, t = {}, (text or ""):lower()
+	local n = t:match("defense skill by " .. NUM) or t:match("defense by " .. NUM)
+	if n then s.def = tonumber(n) end
+	n = t:match("expertise by " .. NUM)
+	if n then s.exp = tonumber(n) end
+	n = t:match("chance to hit[%a, ]- by " .. NUM .. "%%") or t:match("hit chance[%a, ]- by " .. NUM .. "%%")
+	if n then
+		local spells, melee = t:find("spell", 1, true), t:find("melee", 1, true) or t:find("attack", 1, true) or t:find("weapon", 1, true)
+		if melee or not spells then s.hit = tonumber(n) end
+		if spells then s.shit = tonumber(n) end
+	end
+	local which, m = t:match("resist your ([%a, ]-) ?spells[%a ]- by " .. NUM .. "%%")
+	if m and t:find("reduce", 1, true) then
+		local fits = not which:find("%a%a%a%a")
+		for word in which:gmatch("%a%a%a%a+") do fits = fits or (id or ""):find(word, 1, true) ~= nil end
+		if fits then s.shit = (s.shit or 0) + tonumber(m) end
+	end
+	return s
+end
+
 function BL.UseStats(lines)
 	local s, rest = {}, {}
 	for _, line in ipairs(lines or {}) do
