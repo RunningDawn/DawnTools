@@ -4,7 +4,7 @@
 local ADDON, DT = ...
 _G.DawnTools = DT
 
-DT.VERSION = "0.60.0" -- keep in step with the .toc
+DT.VERSION = "0.60.2" -- keep in step with the .toc
 DT.LOGO = "Interface\\AddOns\\DawnTools\\logo"
 
 local DEFAULTS = {
@@ -562,8 +562,13 @@ function DT:CompareTip(owner)
 	compared = owner
 	Compare()
 end
+-- (the row's tooltip is drawn anew, as the game does for an item in the bags: the lines that wait for Shift,
+-- our "Used in N recipes" (Market/UI.lua) and other addons', are written out then; the row's own drawing
+-- compares again)
 DT:On("MODIFIER_STATE_CHANGED", function(key)
-	if key == "LSHIFT" or key == "RSHIFT" then Compare() end
+	if key ~= "LSHIFT" and key ~= "RSHIFT" then return end
+	local enter = compared and GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(compared) and compared.GetScript and compared:GetScript("OnEnter")
+	if enter then pcall(enter, compared) else Compare() end
 end)
 
 -- the game's own link of an item (as the game writes it once it knows the item; else a plain one)

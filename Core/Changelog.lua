@@ -6,6 +6,13 @@
 local _, DT = ...
 
 DT.CHANGELOG = {
+	{ "0.60.2", "2026-11-30", {
+		"Item rows (Craft, Items, Dungeons, Quests, Favourites, BiS): pressing Shift while a row's tooltip is up now opens \"DT: Used in N recipes\" there (and shows a stack's price), as it does over an item in the bags.",
+	} },
+	{ "0.60.1", "2026-11-30", {
+		"Craft: a recipe that may not be in the game (one of another season the game's tables still carry) is written in red, with \"(not in game?)\" after its name. Nobody has checked which of them the game has: tell us the ones you find.",
+		"Craft, Enchanting: \"Enchant Chest - Retricutioner\" is gone from the list: the game does not have it.",
+	} },
 	{ "0.60.0", "2026-11-30", {
 		"Craft, Campsite: \"Where to get it\" is four columns now: Where (bought, dropped, a quest), Zone (the zone or dungeon), Lvl (the mob's level), Mob (who drops or sells it; for a quest its name). A recipe a dungeon boss drops names the boss before any other mob.",
 		"Craft, Campsite: the \"Profit (vendor)\" column is gone; in its place \"Recipe\": the item a recipe is learned from. Hover it for that recipe's tooltip (and what it sells for).",

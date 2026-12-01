@@ -2611,6 +2611,8 @@ end)()
 	local r = P1.DT.Recipes[7934] -- Anti-Venom: First Aid, three made from one Large Venom Sac
 	eq(r[1], 129, "a recipe's profession"); eq(r[7], 6452, "what it makes"); eq(r[8], 3, "how many"); eq(r[9][1], 1475, "of what"); eq(r[9][2], 1, "and how much of it")
 	eq(P1.DT.Recipes[7418][7], 0, "an enchantment makes no item")
+	check(P1.DT.DBSeed.GONE[435903] and P1.DT.Recipes[435903] == nil, "a recipe the game does not have: left out")
+	check(Craft.Doubtful(435481) and not Craft.Doubtful(7418) and not Craft.Doubtful(1213616), "a recipe numbered as another season's: doubted; the old world's and Forever's own are not")
 	eq(Craft.ByItem(6452), 7934, "the recipe that makes an item is found")
 	-- what it costs and earns
 	local p = Craft.Profit(7934)
@@ -2834,6 +2836,8 @@ do -- Ctrl-click on a row: the dressing room, not the row picked
 		end
 	end
 	eq(shown, 1, "Shift held over a Market row: compared with what I wear")
+	A.fire("MODIFIER_STATE_CHANGED", "LSHIFT", 1)
+	eq(shown, 2, "Shift pressed while its tooltip is up: the tooltip is drawn anew (and compared again)")
 	e.IsShiftKeyDown, e.GameTooltip_ShowCompareItem, e.GameTooltip.IsOwned = nil, nil, wasOwned
 	-- the Containers category: the item level column is the bag's slots
 	local function head(title)

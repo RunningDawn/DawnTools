@@ -438,6 +438,13 @@ end
 -- what an enchantment goes on, by its name ("Enchant Bracer - Minor Health": "Bracer"); nil for another name.
 -- (Forever: many an enchanter's recipe makes an item that is used on the gear: named the same way, a word
 -- before it or not)
+-- Is this recipe maybe not in the game? The client's tables carry recipes of another season, and one of them
+-- (Core/DBSeed.lua, GONE) a player found missing. ponytail: told by the recipe's number alone (that season's
+-- lie between these two); which of them Forever kept, nobody has looked.
+function Craft.Doubtful(spell)
+	return type(spell) == "number" and spell >= 400000 and spell < 1200000
+end
+
 function Craft.EnchantSlot(name)
 	return type(name) == "string" and name:match("Enchant (.-) %- ") or nil
 end
@@ -500,7 +507,8 @@ local function NewView(prof)
 			-- (was this recipe's profession ever read on this character? Cooking's by the Food module)
 			local read = (me.lines and me.lines[r[1]]) or (r[1] == COOKING and F and F.db and F.db.mine[F.me] and F.db.mine[F.me].t ~= nil) or false
 			anyRead = anyRead or read
-			local color = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality] and ITEM_QUALITY_COLORS[quality].hex or "|cffffffff"
+			local doubt = Craft.Doubtful(spell)
+			local color = doubt and "|cffff2020" or quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality] and ITEM_QUALITY_COLORS[quality].hex or "|cffffffff"
 			local makers, p = Makers(spell), Craft.Profit(spell)
 			local scroll = r[6] > 0 and r[6] or nil
 			local src = scroll and F and F.Source(scroll) or nil
@@ -508,7 +516,7 @@ local function NewView(prof)
 			local shown = name or ("item " .. made)
 			all[#all + 1] = { spell = spell, id = made, name = shown, nameL = shown:lower(), kind = prof.camp and (LINE_NAMES[r[1]] or "Other") or Craft.EnchantSlot(name) or made and KindOf(made) or "Enchantments", known = known,
 				makers = makers, profit = p, have = Craft.Have(p), scroll = scroll, src = src, scrollName = scroll and ItemName(scroll) or nil,
-				(icon and ("|T%s:14|t "):format(icon) or "") .. color .. shown .. "|r" .. (r[8] > 1 and (GREY .. " x%g|r"):format(r[8]) or ""),
+				(icon and ("|T%s:14|t "):format(icon) or "") .. color .. shown .. (doubt and " (not in game?)" or "") .. "|r" .. (r[8] > 1 and (GREY .. " x%g|r"):format(r[8]) or ""),
 				("|cffff8040%s|r |cffffff00%d|r |cff40c040%d|r |cff808080%d|r"):format(r[2] > 0 and r[2] or "?", r[3], r[4], r[5]),
 				Craft.MatsText(p), Craft.ProfitText(p), Craft.ProfitText(p, true), Craft.ProfitText(p, "de"),
 				not read and (GREY .. "?|r") or known and (GREEN .. "known|r") or (RED .. "missing|r"),
@@ -631,6 +639,7 @@ local function NewView(prof)
 				GameTooltip:AddLine(d.name)
 			end
 			GameTooltip:AddLine(" ")
+			if Craft.Doubtful(d.spell) then GameTooltip:AddLine("Maybe not in the game: a recipe of another season the game's tables still carry. Nobody has checked this one.", 1, 0.13, 0.13, true) end
 			GameTooltip:AddLine(d.makers[1] and ("Can make it: " .. table.concat(d.makers, ", ")) or "Nobody known who can make it.", 1, 1, 1, true)
 			Craft.ProfitTip(GameTooltip, d.profit)
 			if d.id then

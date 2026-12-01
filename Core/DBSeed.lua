@@ -25,7 +25,7 @@
 
 local ADDON, DT = ...
 local DB, L = DT.DB, DT.DBLogic
-local S = { FORMAT = 4, counts = {} }
+local S = { FORMAT = 4, counts = {}, GONE = { [435903] = true } }
 DT.DBSeed = S
 
 local KINDS = { recipe = true, vprice = true, boss = true, base = true }
@@ -193,6 +193,12 @@ function S.Rebuild()
 			end
 		end
 		DT.Recipes, DT.CraftSkill = recipes, craft
+	end
+	-- (S.GONE: recipes the client's tables carry and the game does not have, as players found them: out of the
+	-- list, whether it is the store's or the seed's own. ponytail: a list by hand; the tables carry some hundred
+	-- more of that other season, not looked into)
+	for id in pairs(S.GONE) do
+		if DT.Recipes then DT.Recipes[id] = nil end
 	end
 	if n.vprice > 0 then DT.VendorPrice = prices end
 	if n.boss > 0 then
