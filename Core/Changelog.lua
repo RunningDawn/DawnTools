@@ -6,6 +6,10 @@
 local _, DT = ...
 
 DT.CHANGELOG = {
+	{ "0.61.0", "2026-11-30", {
+		"Craft, every profession: \"Where to get it\" is four columns, as on the Campsite: Where (bought, dropped, a quest), Zone, Lvl (the mob's level), Mob. Each sorts by a click on its heading.",
+		"Craft and Cooking: a recipe only the other faction's vendor, mob or quest gives has a red * before its Where (it was \"(other side)\" after the zone); the top right of the table says what the star means: yours through the cross-faction auction house.",
+	} },
 	{ "0.60.2", "2026-11-30", {
 		"Item rows (Craft, Items, Dungeons, Quests, Favourites, BiS): pressing Shift while a row's tooltip is up now opens \"DT: Used in N recipes\" there (and shows a stack's price), as it does over an item in the bags.",
 	} },

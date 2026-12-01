@@ -2649,7 +2649,7 @@ end)()
 	local row
 	for _, d in ipairs(view.list) do if d.spell == 7934 then row = d end end
 	check(row and row[3] == P1.DT.Money(30) and row[4]:find("+", 1, true), "a row has its materials and its profit: " .. tostring(row and row[4]))
-	check(row[2]:find("|cffffff0080|r", 1, true), "its skill band"); eq(row[7], "|cff888888?|r", "and, the profession's window never opened, a question for whether I know it")
+	check(row[2]:find("|cffffff0080|r", 1, true), "its skill band"); eq(row[11], "|cff888888?|r", "and, the profession's window never opened, a question for whether I know it"); check(#row == 12 and #view.heads == 12 and view.heads[7].text.text:find("Where", 1, true) and view.heads[10].text.text:find("Mob", 1, true) and type(row.sort[9]) == "number", "where to get it in four columns, as on the Campsite")
 	check(view.countText.text:find("Open your First Aid window", 1, true), "the tab says how to find out")
 	for _, d in ipairs(view.list) do check(d.kind ~= nil and d.sort[2] ~= nil, "(every row is whole)") break end
 	-- sorted by profit: the best first
@@ -2669,11 +2669,11 @@ end)()
 	view.Refresh()
 	local known, missing
 	for _, d in ipairs(view.list) do
-		if d.spell == 7934 then known = d[7] elseif d.spell == 3275 then missing = d[7] end
+		if d.spell == 7934 then known = d[11] elseif d.spell == 3275 then missing = d[11] end
 	end
 	eq(known, "|cff40ff40known|r", "known on its tab"); eq(missing, "|cffff4040missing|r", "what I lack, missing")
 	P1.DT.UI:Show("craft171")
-	eq(Craft.views[171].list[1][7], "|cff888888?|r", "another profession, never opened, still asks")
+	eq(Craft.views[171].list[1][11], "|cff888888?|r", "another profession, never opened, still asks")
 	check(Craft.views[129].list[1] and Craft.Makers(7934)[1] == "|cff40ff40You|r", "I am named among who can make it")
 	-- the boxes beside the search box: what to list
 	local function tick(key, on) view.ticks[key].checked = on; click(view.ticks[key]) end
@@ -2793,7 +2793,7 @@ end)()
 	eq(P2.DT.Craft.Makers(7934)[1], "Pat Smith", "and names it among who can make it")
 	P2.DT.UI:Show("craft129")
 	local theirs
-	for _, d in ipairs(P2.DT.Craft.views[129].list) do if d.spell == 7934 then theirs = d[8] end end
+	for _, d in ipairs(P2.DT.Craft.views[129].list) do if d.spell == 7934 then theirs = d[12] end end
 	eq(theirs, "Pat Smith", "on the tab too")
 	inject(P2, "Pat-Smith", (packed("KNOWN", "Pat Smith;rubbish", nil):gsub("^market", "crafts")))
 	step(1)

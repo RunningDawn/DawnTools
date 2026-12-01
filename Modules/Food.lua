@@ -273,6 +273,7 @@ function Food.WhereFrame(row, width, right)
 		for _, line in ipairs(d.src.lines) do
 			if line.head then GameTooltip:AddLine(line.head, 1, 0.82, 0) else GameTooltip:AddLine("  " .. line.text, 1, 1, 1) end
 		end
+		if d.src.foe then GameTooltip:AddLine(Food.STAR_NOTE, 1, 1, 1, true) end
 		GameTooltip:AddLine(d.src.quest and "Click: the quest's chain." or "Click: a waypoint to " .. (d.src.name or "it") .. ".", 0.5, 0.8, 1)
 		GameTooltip:AddLine("Shift-click: the recipe on the Items tab.", 0.5, 0.8, 1)
 		GameTooltip:Show()
@@ -292,6 +293,8 @@ function Food.WhereFrame(row, width, right)
 	return where
 end
 
+-- (a red star before it: the other faction's vendor, mob or quest)
+Food.STAR_NOTE = "|cffff4040*|r |cff888888the other faction's: yours through the cross-faction auction house|r"
 local KIND = { buy = "|cffffd100Buy|r", drop = "|cffff8040Drop|r", quest = "|cff66aaffQuest|r" }
 -- the cell's words: "Buy 4s  Kira Cook  Booty Bay (+2)"; short: without who and where ("Buy 4s (+2)")
 local function WhereText(scroll, src, short)
@@ -303,7 +306,7 @@ local function WhereText(scroll, src, short)
 		copper = copper or (DT.VendorPrice and DT.VendorPrice[scroll])
 		price = " " .. (copper and DT.Money(copper) or "|cff888888price ?|r") .. (limited and " |cff888888(limited)|r" or "")
 	end
-	return KIND[src.kind] .. price .. (short and "" or "  " .. src.text) .. (src.foe and " |cffff4040(other side)|r" or "") .. (src.more > 0 and (" |cff888888(+%d)|r"):format(src.more) or "")
+	return (src.foe and "|cffff4040*|r " or "") .. KIND[src.kind] .. price .. (short and "" or "  " .. src.text) .. (src.more > 0 and (" |cff888888(+%d)|r"):format(src.more) or "")
 end
 Food.WhereText = WhereText
 local panel, side, search, countText, bar

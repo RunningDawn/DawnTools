@@ -413,13 +413,13 @@ local WHERE_W = 250
 -- (a column of width 0 takes what is left; the one of a width below 0 sits at the right edge, that wide)
 -- "Profit (AH)": made and sold on the auction house; "Profit (vendor)": made and sold to a vendor
 -- (the Campsite has no "Profit (vendor)": in its place the recipe one learns it from, with that item's tooltip)
--- and "Where to get it" in four: how (bought, dropped, a quest), its zone or dungeon, the mob's level, the mob
+-- "Where to get it" is four columns: how (bought, dropped, a quest), its zone or dungeon, the mob's level, the mob
 local CAMP_COLS = { { "Item", 180 }, { "Profession", 100 }, { "Skill", 116 }, { "Mats", 80, true }, { "Profit (AH)", 92, true }, { "Recipe", 150 },
 	{ "Where", 84 }, { "Zone", 120 }, { "Lvl", 30, true }, { "Mob", 150 }, { "This character", 90 }, { "Who can make it", 0 } }
 -- (these begin with the most when first clicked; the others with the least)
 local DESC_FIRST = { ["Profit (AH)"] = true, ["Profit (vendor)"] = true, ["Profit (DE)"] = true, ["This character"] = true, ["Who can make it"] = true }
-local COLS = { { "Item", 196 }, { "Skill", 116 }, { "Mats", 80, true }, { "Profit (AH)", 92, true }, { "Profit (vendor)", 104, true }, { "Profit (DE)", 84, true }, { "This character", 90 }, { "Who can make it", 0 },
-	{ "Where to get it", -WHERE_W } }
+local COLS = { { "Item", 196 }, { "Skill", 116 }, { "Mats", 80, true }, { "Profit (AH)", 92, true }, { "Profit (vendor)", 104, true }, { "Profit (DE)", 84, true },
+	{ "Where", 84 }, { "Zone", 120 }, { "Lvl", 30, true }, { "Mob", 150 }, { "This character", 90 }, { "Who can make it", 0 } }
 
 -- what the game calls a recipe that makes no item
 local function SpellName(spell)
@@ -512,18 +512,20 @@ local function NewView(prof)
 			local makers, p = Makers(spell), Craft.Profit(spell)
 			local scroll = r[6] > 0 and r[6] or nil
 			local src = scroll and F and F.Source(scroll) or nil
-			local where = scroll and F and F.WhereText(scroll, src) or not scroll and (GREY .. "trainer|r") or ""
+			local where = scroll and F and F.WhereText(scroll, src, true) or not scroll and (GREY .. "trainer|r") or ""
 			local shown = name or ("item " .. made)
 			all[#all + 1] = { spell = spell, id = made, name = shown, nameL = shown:lower(), kind = prof.camp and (LINE_NAMES[r[1]] or "Other") or Craft.EnchantSlot(name) or made and KindOf(made) or "Enchantments", known = known,
 				makers = makers, profit = p, have = Craft.Have(p), scroll = scroll, src = src, scrollName = scroll and ItemName(scroll) or nil,
 				(icon and ("|T%s:14|t "):format(icon) or "") .. color .. shown .. (doubt and " (not in game?)" or "") .. "|r" .. (r[8] > 1 and (GREY .. " x%g|r"):format(r[8]) or ""),
 				("|cffff8040%s|r |cffffff00%d|r |cff40c040%d|r |cff808080%d|r"):format(r[2] > 0 and r[2] or "?", r[3], r[4], r[5]),
 				Craft.MatsText(p), Craft.ProfitText(p), Craft.ProfitText(p, true), Craft.ProfitText(p, "de"),
+				where, src and src.zone or "", src and src.level and tostring(src.level) or "", src and src.mob or "",
 				not read and (GREY .. "?|r") or known and (GREEN .. "known|r") or (RED .. "missing|r"),
-				makers[1] and table.concat(makers, ", ") or (GREY .. "nobody known|r"), where,
+				makers[1] and table.concat(makers, ", ") or (GREY .. "nobody known|r"),
 				-- what each column sorts by (profit and mats not known: last)
 				sort = { shown, r[2] > 0 and r[2] or r[3], p.missing[1] and math.huge or p.mats, p.profit or -math.huge, p.vendorProfit or -math.huge, p.deProfit or -math.huge,
-					not read and 1 or known and 2 or 0, #makers, src and (src.kind .. " " .. (src.name or "")) or not scroll and "trainer" or "~~" } }
+					src and src.kind or not scroll and "trainer" or "~~", src and src.zone or "~~", src and src.level or 0, src and src.mob or "~~",
+					not read and 1 or known and 2 or 0, #makers } }
 			-- (the Campsite tab: the profession, as a column of its own after the item)
 			if prof.camp then
 				local row = all[#all]
@@ -533,12 +535,6 @@ local function NewView(prof)
 				table.insert(row.sort, 2, LINE_NAMES[r[1]] or "?")
 				row[6] = scroll and (row.scrollName or ("item " .. scroll)) or (GREY .. "trainer|r")
 				row.sort[6] = scroll and (row.scrollName or "") or "~~"
-				table.remove(row, 9)
-				table.remove(row.sort, 9)
-				for i, cell in ipairs({ scroll and F and F.WhereText(scroll, src, true) or not scroll and (GREY .. "trainer|r") or "", src and src.zone or "", src and src.level and tostring(src.level) or "", src and src.mob or "" }) do
-					table.insert(row, 6 + i, cell)
-					table.insert(row.sort, 6 + i, i == 1 and (src and src.kind or not scroll and "trainer" or "~~") or i == 3 and (src and src.level or 0) or cell ~= "" and cell or "~~")
-				end
 			end
 		end
 		return all, anyRead
@@ -594,7 +590,7 @@ local function NewView(prof)
 				fs:SetWidth(col[2] - 6)
 			elseif col[2] == 0 then
 				fs:SetPoint("LEFT", x, 0)
-				fs:SetPoint("RIGHT", -(prof.camp and 0 or WHERE_W) - 6, 0)
+				fs:SetPoint("RIGHT", -6, 0)
 			else
 				fs:SetPoint("RIGHT", -6, 0)
 				fs:SetWidth(-col[2] - 6)
@@ -605,7 +601,7 @@ local function NewView(prof)
 			x = x + math.max(0, col[2])
 		end
 		if DT.Food and DT.Food.WhereFrame then row.where = DT.Food.WhereFrame(row, WHERE_W, 0) end
-		if prof.camp and row.where then -- (the Campsite: over its columns of where)
+		if row.where then -- (over the four columns of where)
 			row.where:ClearAllPoints()
 			row.where:SetPoint("TOPLEFT", row.pcols[7], "TOPLEFT", 0, 0)
 			row.where:SetPoint("BOTTOMRIGHT", row.pcols[10], "BOTTOMRIGHT", 0, 0)
@@ -763,7 +759,12 @@ local function NewView(prof)
 		end)
 		countText = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 		countText:SetPoint("LEFT", last, "RIGHT", 12, 0)
-		countText:SetPoint("RIGHT", panel, "RIGHT", -8, 0)
+		-- (top right: what the red star before a "Where" means)
+		local star = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		star:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -12, -8)
+		star:SetText(DT.Food and DT.Food.STAR_NOTE or "")
+		v.starText = star
+		countText:SetPoint("RIGHT", star, "LEFT", -8, 0)
 		countText:SetJustifyH("LEFT")
 		countText:SetWordWrap(false)
 		v.countText = countText
