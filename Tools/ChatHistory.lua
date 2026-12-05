@@ -42,7 +42,7 @@ end
 -- a line the game added to its history: kept for the next login (the same line twice running, once)
 local function Record(text)
 	local s = H.db.settings
-	if restoring or not s.keep or type(text) ~= "string" or text == "" or not Keepable(text) then return end
+	if restoring or not s.on or not s.keep or type(text) ~= "string" or text == "" or not Keepable(text) then return end
 	local lines = H.db.lines
 	if lines[#lines] == text then return end
 	lines[#lines + 1] = text
@@ -129,7 +129,7 @@ local function Build(panel)
 	H.forget:SetScript("OnClick", H.Forget)
 	y = y - 30
 	Line("GameFontDisableSmall", "While the chat line is open the arrow keys belong to it: Left and Right move the cursor in the text, they do not turn "
-		.. "your character. Without this tool the game does the same with Alt held. The lines kept (whispers and commands among them) are in "
+		.. "your character. Without this tool the game does the same with Alt held. The lines kept (chat only: no whispers, no commands) are in "
 		.. "the saved file of this computer, in plain text; \"Forget\" empties that, not what the game itself still holds until you log out.", 60)
 end
 

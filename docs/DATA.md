@@ -163,7 +163,8 @@ and the same hash. A chunk is taken apart only when a row of it is looked at.
 | `qreward:<quest>` | money, xp, level seen at, items given, items to choose from; the newer sighting stands | `guild` | `Modules/Quest.lua` |
 | `vendor:<item>` | price for one, limited or not, vendor's name, place: the cheapest seller this machine saw; between members the newer sighting stands | `guild` | `Market/Capture.lua` |
 | `istat:<item>` | what the game says of a wearable item, for the BiS tab: the shape (`FACTS`), slot, name, quality, level, class and subclass, its stats, the Classes / Races / reputation lines, unique, binds when equipped, icon; or "not gear". Written where my game answered; the newer row stands (a patch: the first member whose game says otherwise writes it). Only where sharing was agreed to | `guild` | `Modules/Bis.lua` |
-| `fcatch:<n>:<origin>` | casts, items caught and how many, lowest skill, the spot's name (`n`: a number made of that name) | `guild` | `Modules/Fish.lua` |
+| `fcatch:<n>:<origin>` | casts (those that caught nothing too), items caught and how many, lowest skill, the spot's name (`n`: a number made of that name), how many got away, how many were missed (the last two only where there are any: an older version reads past them) | `guild` | `Modules/Fish.lua` |
+| `gnode:<name>` | a thing that can be gathered or opened, by its name: its kind (herb, ore, chest...), the skill it asks, the item it gives. How sure the kind is stays on the machine that learned it | `guild` | `Tools/Gather.lua` |
 
 - **Base rows** (every source but `guild`) carry, for a time, the number of the source's version and the shape
   they are written in (`DBLogic.VersionTime`: QuestieDB 1.1.3 in shape 6 is 710103060). Every install that
@@ -192,7 +193,10 @@ and the same hash. A chunk is taken apart only when a row of it is looked at.
 Nothing, until the player says yes in a popup. **One question and one switch for all of it** (from 0.47.0:
 `DT.db.settings.share`, `DT:Shares()`, asked a little after login and by `/dt db`; Settings > General). With it
 off: nothing sent, nothing taken in. A profile that is imported never carries it. Everything is an addon
-message (`Core/Comms.lua`): at most 40 messages a minute, none in a fight, none in an instance unless allowed.
+message (`Core/Comms.lua` to the guild; the game database itself by whisper to the member who asked,
+`Core/DBSync.lua`): none in a fight, none in an instance unless allowed, none once the switch is off (asked
+again before every message and every piece of a longer one). Outgoing messages are paced by the game's own
+throttle library; more than 100 a minute from one sender are not read.
 
 | Kind | What a line carries | Name sent |
 |---|---|---|

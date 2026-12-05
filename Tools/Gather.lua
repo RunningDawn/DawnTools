@@ -24,7 +24,7 @@ local DEFAULTS = {
 	corpses = false,              -- lootable / skinnable corpses in soft-target cone
 	interact = false,             -- books, scrolls, tablets, shrines, altars, braziers, levers
 	allObjects = false,
-	smartProf = false,            -- filter herbs/ore to your learned professions
+	smartProf = false,            -- herbs, veins, skinning and locked chests only when their tick is on AND you have the profession
 	cultivation = true,           -- highlight when Tauren Cultivation is ready & eligible
 	showPrice = true,             -- show live DawnMarket AH price beneath node name
 	autoResScale = true,          -- gently compensate for high-DPI displays without over-scaling UIParent
@@ -85,8 +85,9 @@ local SOUNDS = {
 	{ id = "alert", label = "Alert", kit = 8959 },
 }
 
+-- (its own tick, and the one switch of the addon: nothing is shared with that off)
 local function IsSharing()
-	return G.db ~= nil and G.db.settings ~= nil and G.db.settings.share == true
+	return G.db ~= nil and G.db.settings ~= nil and G.db.settings.share == true and DT:Shares()
 end
 
 ---------------------------------------------------------------------------
@@ -212,12 +213,6 @@ local STARTER_NODES = {
 for low, info in pairs(STARTER_NODES) do
 	G.baseline[low] = { k = info.k, s = info.s }
 end
-local KIND_ALIAS = { mining = "ore", vein = "ore", herbs = "herb", treasure = "chest", fish = "fishing" }
-for low, info in pairs(DT.GatherNodes or {}) do
-	local k = KIND_ALIAS[info.k] or info.k
-	G.baseline[low] = { k = k, s = info.s or 1, id = (info.id and info.id > 0) and info.id or nil }
-	if info.id and info.id > 0 then G.index[low] = info.id end
-end
 
 local function IndexTradeItem(id, name, class, sub)
 	if not (id and name and class == 7) then return end
@@ -306,10 +301,11 @@ local function ProfToKind(prof)
 	if not prof then return nil end
 	local low = prof:lower()
 	if low:find("herb", 1, true) or low == HERB_PROF:lower() then return "herb" end
-	if low:find("min", 1, true) or low == MINE_PROF:lower() then return "ore" end
-	if low:find("lock", 1, true) or low == LOCK_PROF:lower() then return "chest" end
-	if low:find("fish", 1, true) then return "fishing" end
-	if low:find("skin", 1, true) or low == SKIN_PROF:lower() then return "corpse" end
+	-- (the profession's whole word: "min" was in "Administrator", "lock" in "Warlock Trainer")
+	if low:find("mining", 1, true) or low == MINE_PROF:lower() then return "ore" end
+	if low:find("lockpick", 1, true) or low == LOCK_PROF:lower() then return "chest" end
+	if low:find("fishing", 1, true) then return "fishing" end
+	if low:find("skinning", 1, true) or low == SKIN_PROF:lower() then return "corpse" end
 	return nil
 end
 
@@ -324,7 +320,8 @@ local KEYWORD_RULES = {
 local function ClassifyByKeywords(low)
 	for _, group in ipairs(KEYWORD_RULES) do
 		for _, w in ipairs(group.words) do
-			if low:find(w, 1, true) then
+			-- (as a word of its own, one or many: "urn" was in "Furnace", "box" in "Mailbox")
+			if (" " .. low .. " "):find("%f[%a]" .. w .. "s?%f[%A]") then
 				return group.kind
 			end
 		end
@@ -395,6 +392,19 @@ end
 
 local LEARNABLE_KINDS = { herb = true, ore = true, chest = true, barrel = true, fishing = true, interact = true }
 
+-- constants used every frame or every look, made once
+local K = {
+	CORPSE = { k = "corpse", s = 1, corpse = true },
+	NPC_KINDS = { herb = true, ore = true, chest = true, barrel = true }, -- (what a creature that can be talked to or attacked is never taken for)
+	PROF_TICK = { herb = "herbs", ore = "ore", chest = "chests", corpse = "corpses" }, -- (kind -> its own tick; a profession goes with it)
+	RUNE_ANGLES = { 0.48, -0.52, 0.72, -0.68, 1.05, 0.35 },
+	STRAND_TILTS = { 0.16, -0.14 },
+	CORNER_OFF = { { -1, 1 }, { 1, 1 }, { -1, -1 }, { 1, -1 } },
+}
+
+-- (what a look at the target is cached under, by its lower-case name; a creature of that name under its own key)
+local seenThisSession = {}
+
 local function Clean(txt)
 	return (tostring(txt or ""):gsub("[|;%c]", ""):sub(1, 60))
 end
@@ -405,28 +415,44 @@ local function WriteToUnifiedDB(low, rec)
 	pcall(DT.DB.Put, "gnode:" .. low, packed, "guild", rec.t or DT.Now())
 end
 
-function G.LearnNode(name, kind, skill, itemID, fromGuild)
+-- How sure a way of learning is (kept with the node as .rank; a node from before has none: 0): 4 gathered it myself
+-- with a gathering spell, 3 its tooltip named a profession and a skill, 2 the built-in / starter / market-derived
+-- baseline, 1 a keyword in its name. A surer rank replaces a less sure one, never the other way; of the same rank
+-- the newer wins only where I learned it myself. A guild row counts as rank 1 and never replaces what I learned
+-- at 3 or 4 (the rank is not in the shared row: older versions read it with a pattern that a fifth field would
+-- break, and would drop the row).
+function G.LearnNode(name, kind, skill, itemID, fromGuild, rank)
 	if not (G.db and name and name ~= "" and LEARNABLE_KINDS[kind]) then return false end
 	if fromGuild and not IsSharing() then return false end
+	rank = fromGuild and 1 or rank or 1
 	local low = name:lower()
 	local base = G.baseline[low]
-	if base and base.k == kind and (base.s or 1) >= (skill or 1) and (base.id or not itemID) then
+	local cur = G.db.nodes[low]
+	if not cur and base and base.k == kind and (base.s or 1) >= (skill or 1) and (base.id or not itemID) then
 		return false
 	end
-	local cur = G.db.nodes[low]
 	local now = DT.Now()
 	local changed = false
 	if not cur then
-		cur = { n = name, k = kind, s = skill or 1, id = itemID or G.index[low], t = now, r = fromGuild and now or nil }
+		cur = { n = name, k = kind, s = skill or 1, id = itemID or G.index[low], t = now, r = fromGuild and now or nil, rank = rank }
 		G.db.nodes[low] = cur
 		changed = true
+	elseif cur.k ~= kind then
+		local crank = cur.rank or 0
+		if fromGuild and not cur.r and crank >= 3 then return false end
+		if rank > crank or (rank == crank and not fromGuild) then
+			cur.k, cur.s, cur.id, cur.rank, cur.t = kind, skill or 1, itemID or G.index[low], rank, now
+			cur.r, changed = fromGuild and now or nil, true
+		end
 	else
 		if skill and skill > (cur.s or 1) then cur.s, changed = skill, true end
 		if itemID and not cur.id then cur.id, changed = itemID, true end
+		if rank > (cur.rank or 0) then cur.rank, changed = rank, true end
 		if not fromGuild and cur.r then cur.r, changed = nil, true end
 	end
-	if changed and not fromGuild and IsSharing() then
-		WriteToUnifiedDB(low, cur)
+	if changed then
+		seenThisSession[low], seenThisSession[low .. "|npc"] = nil, nil
+		if not fromGuild and IsSharing() then WriteToUnifiedDB(low, cur) end
 	end
 	return changed
 end
@@ -450,19 +476,28 @@ function G.SyncUnifiedDB()
 	end)
 end
 
-local seenThisSession = {}
+-- (a creature the game says can be talked to or attacked)
+local function IsNpc()
+	if not (UnitExists and UnitExists("softinteract")) or (UnitIsPlayer and UnitIsPlayer("softinteract")) then return false end
+	local guid = UnitGUID and UnitGUID("softinteract")
+	if issecretvalue and issecretvalue(guid) then return false end
+	return type(guid) == "string" and guid:sub(1, 9) == "Creature-"
+end
 
 local function InspectSoftInteract(name)
 	if UnitIsDead and UnitIsDead("softinteract") then
-		return { k = "corpse", s = 1, corpse = true }
+		return K.CORPSE
 	end
 
 	if G.stale then
 		G.stale = false
+		seenThisSession = {}
 		G.RebuildIndex()
 	end
 	local low = name:lower()
-	local cached = seenThisSession[low]
+	local npc = IsNpc()
+	local ck = npc and (low .. "|npc") or low
+	local cached = seenThisSession[ck]
 	if cached then return cached end
 
 	local learned = G.db and G.db.nodes[low]
@@ -470,9 +505,13 @@ local function InspectSoftInteract(name)
 		learned = nil
 	end
 	local base = G.baseline[low]
-	local kind = (base and base.k) or (learned and learned.k)
-	local skill = (base and base.s) or (learned and learned.s)
-	local itemID = (base and base.id) or (learned and learned.id) or G.index[low]
+	-- (what I learned at rank 3 or 4 stands over the baseline; else the baseline over what was learned)
+	local first, second = base, learned
+	if learned and (learned.rank or 0) >= 3 then first, second = learned, base end
+	local kind = (first and first.k) or (second and second.k)
+	local skill = (first and first.s) or (second and second.s)
+	local itemID = (first and first.id) or (second and second.id) or G.index[low]
+	local how = base and 2 or (learned and learned.rank) or 1
 	local isQuest = false
 
 	local lines = ReadSoftInteractLines()
@@ -481,15 +520,16 @@ local function InspectSoftInteract(name)
 		local text = rawText:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
 		local prof, req = text:match(SKILL_PAT)
 		if prof then
-			kind = ProfToKind(prof) or kind
+			local pk = ProfToKind(prof)
+			if pk then kind, how = pk, 3 end
 			skill = tonumber(req) or skill
 		else
 			local pOnly = text:match("^Requires%s+(.+)$")
-			if pOnly then
-				kind = ProfToKind(pOnly) or kind
-			else
-				kind = ProfToKind(text) or kind
+			local pk = pOnly and ProfToKind(pOnly)
+			if not pOnly and not text:find(" ", 1, true) then -- (a profession's name alone on the line; not "<Herbalism Trainer>")
+				pk = ProfToKind(text)
 			end
+			if pk then kind, how = pk, 1 end
 		end
 		if quests and (quests[text] or text:match("^%s*%-?%s*.+:%s*%d+/%d+%s*$")) then
 			isQuest = true
@@ -499,22 +539,23 @@ local function InspectSoftInteract(name)
 	if not kind then
 		local probedKind, probedID = ProbeItemCache(name)
 		if probedKind then
-			kind, itemID = probedKind, itemID or probedID
+			kind, itemID, how = probedKind, itemID or probedID, 2
 		end
 	end
 
 	if not kind then
 		kind = ClassifyByKeywords(low)
+		how = 1
 	end
 
+	if npc and K.NPC_KINDS[kind] then kind = nil end
+
 	if kind then
-		G.LearnNode(name, kind, skill or 1, itemID, false)
+		G.LearnNode(name, kind, skill or 1, itemID, false, how)
 	end
 
 	local res = { k = kind or (isQuest and "quest" or nil), s = skill or 1, id = itemID, quest = isQuest }
-	if res.k then
-		seenThisSession[low] = res
-	end
+	seenThisSession[ck] = res
 	return res
 end
 
@@ -563,7 +604,9 @@ local function GetSkillRanks()
 	return ranks
 end
 
-local function PlayerRankFor(kind)
+-- (worked out at most once a second: it builds tables and walks every skill line, and it is asked every frame)
+local rankAt, rankOf = -1, {}
+local function ComputeRankFor(kind)
 	local ranks = GetSkillRanks()
 	if kind == "herb" then
 		return ranks[HERB_PROF:lower()] or ranks["herbalism"] or (HasKnownProfSpell("herb") and 1 or nil)
@@ -578,6 +621,17 @@ local function PlayerRankFor(kind)
 		return ranks[SKIN_PROF:lower()] or ranks["skinning"] or (HasKnownProfSpell("corpse") and 1 or nil)
 	end
 	return nil
+end
+
+local function PlayerRankFor(kind)
+	local now = GetTime()
+	if now - rankAt >= 1 then rankAt, rankOf = now, {} end
+	local r = rankOf[kind]
+	if r == nil then
+		r = ComputeRankFor(kind) or false
+		rankOf[kind] = r
+	end
+	return r or nil
 end
 
 local function IsCultivationReady(nodeSkill)
@@ -645,14 +699,10 @@ local function PassesFilters(info)
 	if not (s and info) then return false end
 	local k = info.k
 	if info.quest and s.quests then return true end
-	if k == "herb" then
-		return (s.herbs or (s.smartProf and PlayerRankFor("herb") ~= nil)) and true or false
-	end
-	if k == "ore" then
-		return (s.ore or (s.smartProf and PlayerRankFor("ore") ~= nil)) and true or false
-	end
-	if k == "chest" then
-		return (s.chests or (s.smartProf and PlayerRankFor("chest") ~= nil)) and true or false
+	-- (with the profession filter on, a herb, vein, corpse or chest needs its own tick and the profession)
+	local tick = K.PROF_TICK[k]
+	if tick then
+		return (s[tick] and (not s.smartProf or PlayerRankFor(k) ~= nil)) and true or false
 	end
 	if k == "barrel" then return s.barrels and true or false end
 	if k == "fishing" then return s.fishing and true or false end
@@ -810,12 +860,29 @@ local function DrawFeatheredEllipse(segs, maxSegs, count, rig, cx, cy, rx, ry, b
 	end
 end
 
+-- The colours and the subtitle of the node a rig shows: worked out again only when the node changes, a setting was
+-- touched (G.viewStamp), or after a second (a price, the skill, a cooldown).
+G.viewStamp = 0
+local function RigView(rig, now, info, nodeName)
+	local v = rig.view
+	if not v then
+		v = {}
+		rig.view = v
+	end
+	if v.info ~= info or v.name ~= nodeName or v.stamp ~= G.viewStamp or now - (v.at or -9) >= 1 then
+		v.info, v.name, v.stamp, v.at = info, nodeName, G.viewStamp, now
+		v.r1, v.g1, v.b1, v.r2, v.g2, v.b2 = ActiveColors(info and info.k or "other", info and info.s)
+		v.sub = (nodeName and nodeName ~= "") and FormatSubtitle(info, nodeName) or nil
+	end
+	return v
+end
+
 local function UpdateVisualRig(rig, now, info, nodeName, isPreview)
 	local s = G.db and G.db.settings
 	if not s then return end
 	local q = ActiveQuality()
-	local kind = info and info.k or "other"
-	local r1, g1, b1, r2, g2, b2 = ActiveColors(kind, info and info.s)
+	local v = RigView(rig, now, info, nodeName)
+	local r1, g1, b1, r2, g2, b2 = v.r1, v.g1, v.b1, v.r2, v.g2, v.b2
 	local sc = EffectiveScale(isPreview)
 	local vScale = math.max(0.50, math.min(2.50, s.pillarHeight or 1.0))
 	local baseAlpha = s.alpha or 0.92
@@ -913,7 +980,7 @@ local function UpdateVisualRig(rig, now, info, nodeName, isPreview)
 
 	-- Compound 2-Stroke Arcane Runes inside the glowing band
 	local rxRune, ryRune = rxMain * 0.91, ryMain * 0.91
-	local RUNE_ANGLES = { 0.48, -0.52, 0.72, -0.68, 1.05, 0.35 }
+	local RUNE_ANGLES = K.RUNE_ANGLES
 	for i = 1, MAX_RUNES do
 		local glyph = rig.ringRunes[i]
 		if showRing and i <= q.runeCount then
@@ -978,7 +1045,7 @@ local function UpdateVisualRig(rig, now, info, nodeName, isPreview)
 	local spread = (18 + 2.0 * math.sin(t * 3.2)) * sc
 	local arm = 9 * sc
 	local thick = math.max(cachedPixelSize * 2, math.floor((2 * sc) / cachedPixelSize + 0.5) * cachedPixelSize)
-	local OFF = { { -1, 1 }, { 1, 1 }, { -1, -1 }, { 1, -1 } }
+	local OFF = K.CORNER_OFF
 	for i, c in ipairs(rig.corners) do
 		c.h:SetShown(showRet)
 		c.v:SetShown(showRet)
@@ -998,7 +1065,7 @@ local function UpdateVisualRig(rig, now, info, nodeName, isPreview)
 	-- 4. Gossamer Golden Orbital Trails + Twinkling Stardust Ring
 	local showOrbit = s.fxOrbit and true or false
 	local orbitRx, orbitRy = 52 * sc, 17.5 * sc
-	local STRAND_TILTS = { 0.16, -0.14 }
+	local STRAND_TILTS = K.STRAND_TILTS
 	for sIdx = 1, MAX_ORBIT_STRANDS do
 		local segs = rig.orbitStrands[sIdx]
 		local activeStrand = showOrbit and sIdx <= q.orbitStrands
@@ -1120,11 +1187,14 @@ local function UpdateVisualRig(rig, now, info, nodeName, isPreview)
 	if showLabel then
 		rig.label:ClearAllPoints()
 		rig.label:SetPoint("BOTTOM", rig, "CENTER", 0, 24 * sc)
-		rig.label:SetText(nodeName)
+		if rig.labelText ~= nodeName then
+			rig.labelText = nodeName
+			rig.label:SetText(nodeName)
+		end
 		rig.label:SetTextColor(r1, g1, b1, baseAlpha)
 	end
 
-	local subText = hasName and FormatSubtitle(info, nodeName) or nil
+	local subText = v.sub
 	rig.sub:SetShown(subText ~= nil)
 	if subText then
 		rig.sub:ClearAllPoints()
@@ -1133,7 +1203,10 @@ local function UpdateVisualRig(rig, now, info, nodeName, isPreview)
 		else
 			rig.sub:SetPoint("BOTTOM", rig, "CENTER", 0, 24 * sc)
 		end
-		rig.sub:SetText(subText)
+		if rig.subText ~= subText then
+			rig.subText = subText
+			rig.sub:SetText(subText)
+		end
 	end
 end
 
@@ -1242,7 +1315,7 @@ local function EnsureWorldOverlay()
 	worldFrame:SetFrameStrata("BACKGROUND")
 	worldFrame:Hide()
 	worldRig = CreateVisualRig(worldFrame)
-	worldFrame:SetScript("OnUpdate", function()
+	DT.OnUpdate(worldFrame, "Gather", function()
 		if not (activePlate and activePlate:IsShown() and PassesFilters(activeInfo)) then
 			SyncWorldTarget()
 			return
@@ -1254,6 +1327,8 @@ local function EnsureWorldOverlay()
 		UpdateVisualRig(worldRig, now, activeInfo, activeName, false)
 	end)
 end
+
+local resyncGen, loggingOut = 0, false
 
 local TARGET_CVARS_LOWER = {}
 for k, val in pairs(TARGET_CVARS) do
@@ -1300,14 +1375,16 @@ DT:On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
 	if unit ~= "player" or not (G.db and spellID) then return end
 	local sName = GetSpellInfo and GetSpellInfo(spellID)
 	local kind = GATHER_SPELLS[spellID]
-		or (sName and sName:lower():find("herb", 1, true) and "herb")
-		or (sName and sName:lower():find("cultivat", 1, true) and "herb")
-		or (sName and sName:lower():find("min", 1, true) and "ore")
-		or (sName and sName:lower():find("open", 1, true) and "chest")
+	local rank = 4 -- (a gathering spell I cast myself: the surest there is)
+	if not kind then
+		rank = 1
+		kind = (sName and sName:lower():find("herb", 1, true) and "herb")
+			or (sName and sName:lower():find("cultivat", 1, true) and "herb")
+			or (sName and sName:lower():find("mining", 1, true) and "ore") -- ("min" was in "Mind Blast": what stood there was learned as ore)
+	end
 	local targetName = (UnitName and UnitName("softinteract")) or activeName or lastKnownName
 	if kind and targetName and targetName ~= "" then
-		seenThisSession[targetName:lower()] = nil
-		G.LearnNode(targetName, kind, 1, G.index[targetName:lower()], false)
+		G.LearnNode(targetName, kind, 1, G.index[targetName:lower()], false, rank)
 	end
 end)
 
@@ -1316,7 +1393,9 @@ for _, ev in ipairs({
 	"UNIT_NAME_UPDATE",
 	"NAME_PLATE_UNIT_ADDED",
 	"NAME_PLATE_UNIT_REMOVED",
-	"QUEST_LOG_UPDATE",
+	"QUEST_ACCEPTED",
+	"QUEST_REMOVED",
+	"QUEST_TURNED_IN",
 	"DISPLAY_SIZE_CHANGED",
 	"UI_SCALE_CHANGED",
 	"PLAYER_ENTERING_WORLD",
@@ -1326,15 +1405,18 @@ for _, ev in ipairs({
 	DT:On(ev, function()
 		if ev == "DISPLAY_SIZE_CHANGED" or ev == "UI_SCALE_CHANGED" then
 			UpdateResolutionMetrics()
-		elseif ev == "QUEST_LOG_UPDATE" then
-			for k, v in pairs(seenThisSession) do
-				if v.quest then seenThisSession[k] = nil end
-			end
+		elseif ev == "QUEST_ACCEPTED" or ev == "QUEST_REMOVED" or ev == "QUEST_TURNED_IN" then
+			seenThisSession = {} -- (what is a quest thing changed; QUEST_LOG_UPDATE fires all the time, so it is not used)
 		elseif ev == "PLAYER_ENTERING_WORLD" or ev == "ZONE_CHANGED_NEW_AREA" or ev == "LOADING_SCREEN_DISABLED" then
-			ResyncAfterZoneChange()
+			-- (the three come together: one run, shortly after the last of them)
+			resyncGen = resyncGen + 1
+			local mine = resyncGen
 			if C_Timer and C_Timer.After then
-				C_Timer.After(0.5, ResyncAfterZoneChange)
-				C_Timer.After(2.0, ResyncAfterZoneChange)
+				C_Timer.After(1.0, function()
+					if mine == resyncGen then ResyncAfterZoneChange() end
+				end)
+			else
+				ResyncAfterZoneChange()
 			end
 			return
 		end
@@ -1343,6 +1425,7 @@ for _, ev in ipairs({
 end
 
 DT:On("CVAR_UPDATE", function(cvarName)
+	if loggingOut then return end -- (the originals are being put back: ours must not go in again, to be taken for them at the next login)
 	if not (G.db and G.db.settings and G.db.settings.enabled) then return end
 	local entry = type(cvarName) == "string" and TARGET_CVARS_LOWER[cvarName:lower()]
 	if entry and GetCVar and SetCVar then
@@ -1359,6 +1442,7 @@ end)
 DT:On("DT_MARKET_UPDATE", function() G.stale = true end)
 
 DT:On("PLAYER_LOGOUT", function()
+	loggingOut = true
 	if G.db and G.db.savedCVars and next(G.db.savedCVars) then
 		ApplyCVars(false)
 	end
@@ -1428,6 +1512,7 @@ local function Build(panel)
 	local s = G.db.settings
 	local refreshers = {}
 	local function RefreshControls()
+		G.viewStamp = G.viewStamp + 1 -- (a setting may have changed what the rigs draw)
 		for _, fn in ipairs(refreshers) do fn() end
 		if s.enabled then SyncWorldTarget() end
 		if DT.UI and DT.UI.Refresh then DT.UI:Refresh() end
@@ -1567,13 +1652,16 @@ local function Build(panel)
 
 	y = y - 20
 	Check(panel, 6, y, "Fishing & Pools", "fishing")
-	Check(panel, 108, y, "Quest Objects", "quests")
+	Check(panel, 108, y, "Quest Objects", "quests", function(on)
+		s.quests = on
+		seenThisSession = {}
+	end)
 	Check(panel, 224, y, "Skinning / Loot", "corpses")
 	Check(panel, 356, y, "Lore & Shrines", "interact")
 
 	y = y - 20
 	Check(panel, 6, y, "All Objects", "allObjects")
-	Check(panel, 108, y, "Smart Profession Filter", "smartProf", function(on)
+	Check(panel, 108, y, "Only My Professions", "smartProf", function(on)
 		s.smartProf = on
 		if s.enabled then SyncWorldTarget() end
 	end)
@@ -1608,7 +1696,7 @@ local function Build(panel)
 	Check(panel, 376, y, "AH Price", "showPrice")
 
 	y = y - 26
-	Label(panel, "GameFontNormal", 6, y, "Color Mode & Palette")
+	Label(panel, "GameFontNormal", 6, y, "Colour Mode & Palette")
 	local modes = {
 		{ id = "custom",     label = "Custom" },
 		{ id = "category",   label = "By Node Type" },
@@ -1643,8 +1731,8 @@ local function Build(panel)
 			fill:SetColorTexture(c[1], c[2], c[3], 1)
 		end
 	end
-	ColorSwatch(8, "Primary Color", "color1")
-	ColorSwatch(136, "Shimmer Color", "color2")
+	ColorSwatch(8, "Primary Colour", "color1")
+	ColorSwatch(136, "Shimmer Colour", "color2")
 	Btn(panel, 270, y + 1, 108, "Refresh DB Index", function()
 		G.SyncUnifiedDB()
 		G.RebuildIndex()
@@ -1688,12 +1776,12 @@ local function Build(panel)
 	StepControl(panel, 232, y - 2, "Height Offset:", "offsetY", -30, 40, 2, function(v) return ("%d px"):format(v) end)
 
 	y = y - 22
-	StepControl(panel, 8, y, "Effect Size:", "scale", 0.50, 2.00, 0.10, function(v) return ("%d%%"):format(v * 100) end)
-	StepControl(panel, 232, y, "Pillar Height:", "pillarHeight", 0.50, 2.50, 0.10, function(v) return ("%d%%"):format(v * 100) end)
+	StepControl(panel, 8, y, "Effect Size:", "scale", 0.50, 2.00, 0.10, function(v) return ("%.0f%%"):format(v * 100) end)
+	StepControl(panel, 232, y, "Pillar Height:", "pillarHeight", 0.50, 2.50, 0.10, function(v) return ("%.0f%%"):format(v * 100) end)
 
 	y = y - 22
 	StepControl(panel, 8, y, "Anim Speed:", "speed", 0.50, 2.00, 0.10, function(v) return ("%.1fx"):format(v) end)
-	StepControl(panel, 232, y, "Brightness:", "alpha", 0.30, 1.00, 0.10, function(v) return ("%d%%"):format(v * 100) end)
+	StepControl(panel, 232, y, "Brightness:", "alpha", 0.30, 1.00, 0.10, function(v) return ("%.0f%%"):format(v * 100) end)
 
 	y = y - 22
 	SliderControl(panel, 8, y, 224, "Sparkle Amount:", "density", 2, MAX_SPARKLES, 1, function(v)
@@ -1752,15 +1840,19 @@ local function Build(panel)
 	local previewRig = CreateVisualRig(preview)
 	previewRig:SetPoint("CENTER", nodeIcon, "CENTER", 0, 4)
 
-	local hint = Label(preview, "GameFontDisableSmall", 10, 0, "Switch Quality (Low / Medium / High) for older GPUs. Syncs via DT.DB when enabled.")
+	local hint = Label(preview, "GameFontDisableSmall", 10, 0, "Switch Quality (Low / Medium / High) for older GPUs. Found nodes are shared only when both Share ticks are on (this tool's and the addon's in Settings).")
 	hint:ClearAllPoints()
 	hint:SetPoint("BOTTOMLEFT", 10, 10)
 	hint:SetPoint("BOTTOMRIGHT", -10, 10)
 	hint:SetWordWrap(true)
 
-	preview:SetScript("OnUpdate", function()
+	local shownIcon
+	DT.OnUpdate(preview, "Gather preview", function()
 		local cur = previewKinds[previewIdx]
-		nodeIcon:SetTexture(cur.icon)
+		if shownIcon ~= cur.icon then
+			shownIcon = cur.icon
+			nodeIcon:SetTexture(cur.icon)
+		end
 		UpdateVisualRig(previewRig, GetTime(), cur, cur.name, true)
 	end)
 
@@ -1793,9 +1885,7 @@ DT:RegisterModule("gather", {
 		mod.db.nodes = mod.db.nodes or {}
 		mod.db.peers = nil -- (of an exchange that was never switched on)
 		G.db = mod.db
-		UpdateResolutionMetrics()
-		G.SyncUnifiedDB()
-		G.RebuildIndex()
+		if DT.Tools and DT.Tools.Slash then DT.Tools.Slash("GATHER", "/dtgather", "gather") end -- (its page, as every tool has a command)
 		DT:On("DT_SETTINGS", function(name, key)
 			if name == "gather" then
 				if key == "enabled" then
@@ -1808,7 +1898,11 @@ DT:RegisterModule("gather", {
 			end
 		end)
 		if mod.db.settings.enabled then
-			G.SetEnabled(true)
+			G.SetEnabled(true) -- (it does the same four things, once)
+		else
+			UpdateResolutionMetrics()
+			G.SyncUnifiedDB()
+			G.RebuildIndex()
 		end
 		DT:RegisterTool({
 			id = "gather",

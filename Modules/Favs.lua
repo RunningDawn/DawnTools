@@ -32,6 +32,7 @@ local panel, search, note, bar
 local rows, heads, list, offset = {}, {}, {}, 0
 local sortBy = { col = 1, desc = false }
 local dirty = true
+local total = 0 -- how many favourites there are (the list holds those the search lets through)
 local asked = {} -- [item] = true: its facts were asked of the game this session
 
 -- Where an item comes from, in a few words: a dungeon boss that drops it, the profession that makes it, a vendor,
@@ -60,9 +61,10 @@ local function Rebuild()
 	local q = (search:GetText() or ""):lower()
 	local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
 	local api, count = DawnMarket and DawnMarket.API, DawnInventory and DawnInventory.API and DawnInventory.API.Count
-	list = {}
+	list, total = {}, 0
 	local budget = 60
 	for id in pairs(DT.Favs.All()) do
+		total = total + 1
 		local name, _, quality, _, level, kind, sub, _, slot, icon = info(id)
 		-- (one the game has not told us about yet: asked for once a session, a batch a pass)
 		if not name and budget > 0 and not asked[id] and C_Item and C_Item.RequestLoadItemDataByID then
@@ -129,10 +131,7 @@ local function MakeRow(i)
 		if not d then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		GameTooltip:SetHyperlink("item:" .. d.id)
-		GameTooltip:AddLine("Click: everywhere it comes from. Alt-click: no longer a favourite.", 0.5, 0.8, 1)
-		GameTooltip:AddLine("Shift-click: link in chat. Shift-right-click: its web page. Hold Shift: compare.", 0.5, 0.8, 1)
-		GameTooltip:Show()
-		DT:CompareTip(self)
+		DT:ItemTipEnd(self, d.id, "Click: everywhere it comes from.")
 	end)
 	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	row:SetScript("OnMouseUp", function(self, button)
@@ -145,10 +144,9 @@ local function MakeRow(i)
 	return row
 end
 
-function F.Refresh()
+-- repaints the rows from the list already built (the wheel, the bar and a resize come here)
+local function Paint()
 	if not panel then return end
-	dirty = false
-	Rebuild()
 	local fit = math.max(1, math.floor((panel:GetHeight() - TOP_H - ROW_H) / ROW_H))
 	local max = math.max(0, #list - fit)
 	offset = math.max(0, math.min(offset, max))
@@ -160,6 +158,7 @@ function F.Refresh()
 		local d = i <= fit and list[offset + i]
 		local row = rows[i] or (d and MakeRow(i))
 		if row then
+			if GameTooltip.IsOwned and GameTooltip:IsOwned(row) then GameTooltip:Hide() end
 			row.data = d or nil
 			row:SetShown(d and true or false)
 			for c, cell in ipairs(row.vcols) do cell:SetText(d and d[c] or "") end
@@ -168,10 +167,18 @@ function F.Refresh()
 	for c, h in ipairs(heads) do
 		h.text:SetText("|cffffd100" .. COLS[c][1] .. (sortBy.col == c and (sortBy.desc and " v" or " ^") or "") .. "|r")
 	end
-	local n = 0
-	for _ in pairs(DT.Favs.All()) do n = n + 1 end
+	local n = total
 	note:SetText(n == 0 and "|cff888888No favourites yet. Alt-click an item to make it one: on an item row of these tabs, in your bags, at a vendor, in the loot window.|r"
-		or ("%d favourite%s  |cff888888Alt-click an item anywhere to add or remove one.|r"):format(n, n == 1 and "" or "s"))
+		or ("%s favourite%s  |cff888888Alt-click an item anywhere to add or remove one.|r"):format(
+			#list == n and n or (#list .. " of " .. n), n == 1 and "" or "s"))
+end
+
+-- the list is rebuilt, then painted
+function F.Refresh()
+	if not panel then return end
+	dirty = false
+	Rebuild()
+	Paint()
 end
 
 local function Build(parent)
@@ -236,14 +243,14 @@ local function Build(parent)
 		value = math.floor(value + 0.5)
 		if value == offset then return end -- (Refresh sets the bar too)
 		offset = value
-		F.Refresh()
+		Paint()
 	end)
 	panel:EnableMouseWheel(true)
 	panel:SetScript("OnMouseWheel", function(_, delta)
 		offset = offset - delta * 3
-		F.Refresh()
+		Paint()
 	end)
-	panel:SetScript("OnSizeChanged", F.Refresh)
+	panel:SetScript("OnSizeChanged", Paint)
 	local nextUpdate = 0
 	DT.OnUpdate(panel, "tab: Favourites", function()
 		if not dirty or GetTime() < nextUpdate then return end

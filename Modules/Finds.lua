@@ -23,8 +23,9 @@ local F = {}
 DT.Finds = F
 
 local ROW_H, TOP_H = 18, 28
-local panel, note
+local panel, note, search, bar
 local rows, list, offset = {}, {}, 0
+local total = 0 -- how many finds there are (the list holds those the search lets through)
 local dirty = true
 local looked = {} -- ["npc:12"] = true: looked up this session (one look a number)
 local KINDS = { npc = "|cffff8040NPC|r", item = "|cff40c0ffItem|r", quest = "|cffffd100Quest|r", object = "|cff80ff80Object|r" }
@@ -49,7 +50,8 @@ local function CanTell()
 	return Judge() or DB.Base("questie") ~= nil or DB.Row("base:questie") ~= nil
 end
 
--- where I stand: "zone;x;y" (x, y in percent of the map, one decimal), or the zone alone; and, to end the row
+-- where I stand: "zone;x;y" (x, y in percent of the map, one decimal), or "zone;;" where the game gives no place
+-- (a dungeon: what follows in the row keeps its own field then); and, to end the row
 -- with, ";m<the map's number>" (or "")
 local function Here()
 	local zone = (GetRealZoneText and GetRealZoneText() or ""):gsub(";", ",")
@@ -62,7 +64,7 @@ local function Here()
 	if ok and type(x) == "number" and type(y) == "number" and (x > 0 or y > 0) and not (issecretvalue and (issecretvalue(x) or issecretvalue(y))) then
 		return ("%s;%.1f;%.1f"):format(zone, x * 100, y * 100), type(map) == "number" and (";m%d"):format(map) or ""
 	end
-	return zone, ""
+	return zone .. ";;", ""
 end
 
 -- A thing the game showed: written down unless it is known. Returns true where it was.
@@ -114,7 +116,7 @@ local function Loot()
 			local _, name, _, _, quality = GetLootSlotInfo(slot)
 			F.Seen("item", id, ("%s;%d"):format(type(name) == "string" and name or link:match("%[(.-)%]") or "", tonumber(quality) or 0))
 		end
-		for _, guid in ipairs({ GetLootSourceInfo and GetLootSourceInfo(slot) }) do
+		for _, guid in ipairs(GetLootSourceInfo and { GetLootSourceInfo(slot) } or {}) do -- (every source of the slot)
 			if type(guid) == "string" and not (issecretvalue and issecretvalue(guid)) then
 				local kind, source = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
 				-- (a chest or node: I stand at it, and the game gives an addon no name for it)
@@ -217,16 +219,20 @@ local function About(f)
 end
 F.About = About
 
-local function Refresh()
+-- repaints the rows from the list already built (the wheel, the bar and a resize come here)
+local function Paint()
 	if not panel then return end
-	dirty = false
-	if not (InCombatLockdown and InCombatLockdown()) then F.Sweep() end
-	list = F.All(true)
 	local fit = math.max(1, math.floor((panel:GetHeight() - TOP_H) / ROW_H))
-	offset = math.max(0, math.min(offset, math.max(0, #list - fit)))
+	local max = math.max(0, #list - fit)
+	offset = math.max(0, math.min(offset, max))
+	bar:SetMinMaxValues(0, max)
+	bar:SetValue(offset)
+	bar:SetShown(max > 0)
+	bar.thumb:SetSize(8, math.max(16, fit * ROW_H * fit / math.max(fit, #list)))
 	note:SetText(not CanTell() and "|cff888888QuestieDB is not installed. What you meet is still written down and (if you share) passed on; which of it is a find only shows where QuestieDB is there to say what is known.|r"
-		or #list == 0 and "|cff888888Nothing yet. NPCs you target, items you loot or carry, quests you are offered and chests you open are listed here where QuestieDB does not know them.|r"
-		or ("%d find%s: what the guild met that QuestieDB does not know, the newest first."):format(#list, #list == 1 and "" or "s"))
+		or total == 0 and "|cff888888Nothing yet. NPCs you target, items you loot or carry, quests you are offered and chests you open are listed here where QuestieDB does not know them.|r"
+		or ("%s find%s: what the guild met that QuestieDB does not know, the newest first."):format(
+			#list == total and total or (#list .. " of " .. total), total == 1 and "" or "s"))
 	for i = 1, math.max(fit, #rows) do
 		local f = i <= fit and list[offset + i]
 		local row = rows[i]
@@ -234,7 +240,7 @@ local function Refresh()
 			row = CreateFrame("Button", nil, panel)
 			row:SetHeight(ROW_H)
 			row:SetPoint("TOPLEFT", 6, -TOP_H - (i - 1) * ROW_H)
-			row:SetPoint("TOPRIGHT", -6, -TOP_H - (i - 1) * ROW_H)
+			row:SetPoint("TOPRIGHT", -12, -TOP_H - (i - 1) * ROW_H)
 			local highlight = row:CreateTexture(nil, "HIGHLIGHT")
 			highlight:SetAllPoints()
 			highlight:SetColorTexture(1, 1, 1, 0.06)
@@ -254,18 +260,19 @@ local function Refresh()
 				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 				if f2.kind == "item" then
 					GameTooltip:SetHyperlink("item:" .. f2.id)
+					DT:ItemTipEnd(self, f2.id, nil)
 				else
 					GameTooltip:AddLine(f2.name)
-					GameTooltip:AddLine(f2.seen.x and "Click: waypoint to where it was met." or "No place was noted for it.", 0.5, 0.8, 1)
+					if f2.seen.x and f2.seen.y then GameTooltip:AddLine("Click: waypoint to where it was met.", 0.5, 0.8, 1) end
+					GameTooltip:Show()
 				end
-				GameTooltip:Show()
 			end)
 			row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 			row:SetScript("OnClick", function(self, button)
 				local f2 = self.find
 				if not f2 then return end
 				if f2.kind == "item" then
-					DT:LinkClick(button, DT:GameItemLink(f2.id, f2.name), f2.name, DT:ItemLink(f2.id), f2.id)
+					DT:ItemClick(f2.id, f2.name, button)
 				elseif DT.Npc and DT.Npc.PinSeen then
 					DT.Npc.PinSeen(f2.seen, f2.name)
 				end
@@ -273,34 +280,84 @@ local function Refresh()
 			rows[i] = row
 		end
 		if row then
+			if GameTooltip.IsOwned and GameTooltip:IsOwned(row) then GameTooltip:Hide() end
 			row.find = f or nil
 			row:SetShown(f and true or false)
 			if f then
 				row.cells[1]:SetText(date("%a %d %b %H:%M", f.t))
 				row.cells[2]:SetText(KINDS[f.kind])
-				row.cells[3]:SetText(f.name)
+				row.cells[3]:SetText((f.kind == "item" and DT.Favs.Star(f.id) or "") .. f.name)
 				row.cells[4]:SetText(("|cff888888%s  #%d|r"):format(About(f), f.id))
 			end
 		end
 	end
+end
+
+-- the list is rebuilt (what the guild met, what the search lets through), then painted
+local function Refresh()
+	if not panel then return end
+	if not (InCombatLockdown and InCombatLockdown()) then F.Sweep() end
+	dirty = false
+	local all = F.All(true)
+	local q = (search:GetText() or ""):lower()
+	total, list = #all, all
+	if q ~= "" then
+		list = {}
+		for _, f in ipairs(all) do
+			if (f.name .. " " .. About(f)):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):lower():find(q, 1, true) then list[#list + 1] = f end
+		end
+	end
+	Paint()
 end
 F.Refresh = Refresh
 F.rows = rows
 
 local function Build(parent)
 	panel = parent
+	search = CreateFrame("EditBox", nil, panel, "SearchBoxTemplate")
+	search:SetSize(200, 20)
+	search:SetPoint("TOPLEFT", 12, -3)
+	search:SetAutoFocus(false)
+	search:HookScript("OnTextChanged", function() -- (hooked: the template's own handler shows the "Search" hint)
+		offset, dirty = 0, true
+	end)
+	search:SetScript("OnEnterPressed", search.ClearFocus)
+	search:SetScript("OnEscapePressed", function(self)
+		self:SetText("")
+		self:ClearFocus()
+	end)
+	F.search = search
 	note = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	note:SetPoint("TOPLEFT", 10, -8)
-	note:SetPoint("TOPRIGHT", -10, -8)
+	note:SetPoint("LEFT", search, "RIGHT", 12, 0)
+	note:SetPoint("RIGHT", panel, "RIGHT", -8, 0)
 	note:SetJustifyH("LEFT")
 	note:SetWordWrap(false)
 	F.note = note
+	bar = CreateFrame("Slider", nil, panel)
+	bar:SetOrientation("VERTICAL")
+	bar:SetWidth(8)
+	bar:SetPoint("TOPRIGHT", -1, -TOP_H)
+	bar:SetPoint("BOTTOMRIGHT", -1, 2)
+	bar:SetValueStep(1)
+	bar:SetObeyStepOnDrag(true)
+	local track = bar:CreateTexture(nil, "BACKGROUND")
+	track:SetAllPoints()
+	track:SetColorTexture(0, 0, 0, 0.3)
+	bar.thumb = bar:CreateTexture(nil, "OVERLAY")
+	bar.thumb:SetColorTexture(0.78, 0.68, 0.37, 0.9)
+	bar:SetThumbTexture(bar.thumb)
+	bar:SetScript("OnValueChanged", function(_, value)
+		value = math.floor(value + 0.5)
+		if value == offset then return end -- (Paint sets the bar too)
+		offset = value
+		Paint()
+	end)
 	panel:EnableMouseWheel(true)
 	panel:SetScript("OnMouseWheel", function(_, delta)
 		offset = offset - delta * 3
-		Refresh()
+		Paint()
 	end)
-	panel:SetScript("OnSizeChanged", Refresh)
+	panel:SetScript("OnSizeChanged", Paint)
 	local nextUpdate = 0
 	DT.OnUpdate(panel, "tab: Finds", function()
 		if not dirty or GetTime() < nextUpdate then return end
@@ -308,6 +365,15 @@ local function Build(parent)
 		nextUpdate = GetTime() + 0.5
 		Refresh()
 	end)
+end
+
+-- what I carry, bank and saw at the auction house is noted as it comes, not only while this tab is open
+-- (ponytail: a sweep at most every five seconds; what changes within them waits for the next event)
+local nextSweep = 0
+local function SweepSoon()
+	if (InCombatLockdown and InCombatLockdown()) or GetTime() < nextSweep then return end
+	nextSweep = GetTime() + 5
+	F.Sweep()
 end
 
 DT:RegisterModule("finds", {
@@ -323,6 +389,10 @@ DT:RegisterModule("finds", {
 		DT:On("QUEST_DETAIL", Quest)
 		DT:On("LOOT_OPENED", Loot)
 		DT:On("DT_DB_UPDATE", function() dirty = true end) -- (a member's finds came in)
+		DT:On("DT_FAVS", function() dirty = true end)
+		-- (what is carried: as it changes. What the Market holds is swept when the tab is looked at: a full scan
+		-- changes it every moment)
+		DT:On("BAG_UPDATE_DELAYED", SweepSoon)
 		DT:On("GET_ITEM_INFO_RECEIVED", function(id, success)
 			if pending[id] and success ~= false then pending[id], dirty = nil, true end
 		end)

@@ -9,8 +9,8 @@ local _, DT = ...
 local R = {}
 DT.Range = R
 
--- db.settings: on (the whole tool; off until asked for), target, focus (which numbers), locked,
---              portrait (above the unit frame's portrait)
+-- db.settings: on (the whole tool; off until asked for), target, focus (which numbers), locked (how it starts:
+--              it cannot be moved; unticked, hold Shift and drag), tips, portrait (above the unit frame's portrait)
 -- db.mark: "my range" in yards (0 = none): the number is green inside it, red beyond it
 -- db.size: font size; db.pos[unit] = { point, relative point, x, y } where it was dragged to;
 -- db.free[unit] = true: dragged, so it stays there though "portrait" is on
@@ -43,9 +43,10 @@ function R.Text(min, max, mark)
 			if max <= band[1] then color = band[2] break end
 		end
 	end
-	if max == min then return ("|c%s%d|r"):format(color, math.floor(min + 0.5)) end
-	if max then return ("|c%s" .. LE .. "%d|r"):format(color, max) end
-	return ("|c%s>%d|r"):format(color, min)
+	-- (to the nearest: "%d" cuts a fraction, and the library may give one)
+	if max == min then return ("|c%s%.0f|r"):format(color, min) end
+	if max then return ("|c%s" .. LE .. "%.0f|r"):format(color, max) end
+	return ("|c%s>%.0f|r"):format(color, min)
 end
 
 -- The exact distance, where the game tells where a unit stands: only members of my group, and not inside
@@ -209,8 +210,7 @@ function R.Apply()
 			f.sign:SetFont("Fonts\\ARIALN.TTF", R.db.size, "")
 			f.box:SetShown(not s.locked)
 			f.name:SetShown(not s.locked)
-			f:EnableMouse(not s.locked)
-			f:EnableMouseWheel(not s.locked)
+			DT.Tools.Sync(f)
 			f.last = nil -- (drawn anew)
 		end
 	end
@@ -270,9 +270,6 @@ local function MakeReadout(u)
 	local f = CreateFrame("Frame", nil, UIParent)
 	f:SetSize(96, 26)
 	f:SetFrameStrata("MEDIUM")
-	f:SetClampedToScreen(true)
-	f:SetMovable(true)
-	f:RegisterForDrag("LeftButton")
 	f.box = f:CreateTexture(nil, "BACKGROUND")
 	f.box:SetAllPoints()
 	f.box:SetColorTexture(0.2, 0.6, 1, 0.25)
@@ -286,27 +283,22 @@ local function MakeReadout(u)
 	end
 	f.name = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	f.name:SetPoint("BOTTOM", f, "TOP", 0, 1)
-	f.name:SetText(u.title .. " range (drag; wheel: size)")
-	f:SetScript("OnDragStart", function(self)
-		if not R.db.settings.locked then self:StartMoving() end
-	end)
-	f:SetScript("OnDragStop", function(self)
-		self:StopMovingOrSizing()
-		-- (its place on the screen itself: it may have hung by a unit frame's portrait until now, and what
-		-- the game then names as its point is measured from there)
-		local cx, cy = self:GetCenter()
-		if cx and cy then
-			R.db.pos[u.unit] = { "CENTER", "BOTTOMLEFT", cx, cy }
-		else
-			local point, _, relative, x, y = self:GetPoint(1)
-			R.db.pos[u.unit] = { point, relative, x, y }
-		end
-		R.db.free[u.unit] = true
-		R.Apply()
-	end)
-	f:SetScript("OnMouseWheel", function(_, delta)
-		R.SetSize(R.db.size + delta)
-	end)
+	f.name:SetText(u.title .. " range (Shift and drag)")
+	DT.Tools.Movable(f, { settings = function() return R.db.settings end, title = u.title .. " range", wheel = function(d) R.SetSize(R.db.size + d) end,
+		lines = { "How far your " .. u.unit .. " is, as a band. " .. DT.Tools.SIZE },
+		save = function(self)
+			-- (its place on the screen itself: it may have hung by a unit frame's portrait until now, and what
+			-- the game then names as its point is measured from there)
+			local cx, cy = self:GetCenter()
+			if cx and cy then
+				R.db.pos[u.unit] = { "CENTER", "BOTTOMLEFT", cx, cy }
+			else
+				local point, _, relative, x, y = self:GetPoint(1)
+				R.db.pos[u.unit] = { point, relative, x, y }
+			end
+			R.db.free[u.unit] = true
+			R.Apply()
+		end })
 	f:Hide()
 	u.f = f
 	return f
@@ -380,7 +372,8 @@ local function Build(panel)
 	y = y - 6
 	Tick("target", "Range to my target")
 	Tick("focus", "Range to my focus")
-	Tick("locked", "Locked (unticked: drag the numbers where you want them; the mouse wheel over one changes the size)")
+	Tick("locked", "Locked (untick it to move the numbers: hold Shift and drag; they show with a box while unlocked)")
+	Tick("tips", "Show the tooltip when hovering a number (how to move it)")
 	Tick("portrait", "Above the portrait: each number sits just above its unit frame's portrait (a dragged one stays where it was put)")
 	y = y - 6
 	local sizeLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -403,10 +396,12 @@ local function Build(panel)
 	local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 	reset:SetSize(130, 20)
 	reset:SetPoint("TOPLEFT", 150, y)
-	reset:SetText("Reset positions")
+	reset:SetText("Reset position")
 	reset:SetScript("OnClick", R.Reset)
 	R.reset = reset
-	y = y - 28
+	y = y - 24
+	Line("GameFontDisableSmall", DT.Tools.SIZE)
+	y = y - 16
 	-- "my range": the number goes green inside it, red beyond
 	local markLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	markLabel:SetPoint("TOPLEFT", 8, y - 4)
@@ -445,7 +440,7 @@ DT:RegisterModule("range", {
 	profile = { "size", "pos", "free", "mark" }, -- (what of its saved table is how it is set up: goes with a profile)
 	title = "Range",
 	version = 1,
-	defaults = { on = false, target = true, focus = true, locked = true, portrait = true },
+	defaults = { on = false, target = true, focus = true, locked = true, tips = true, portrait = true },
 	onEnable = function(mod)
 		R.db = mod.db
 		local db = R.db
@@ -475,10 +470,7 @@ DT:RegisterModule("range", {
 		end
 		DT:RegisterTool({ id = "range", title = "Range", order = 10, create = Build, onShow = R.Refresh,
 			active = function() return R.db.settings.on end })
-		if not SLASH_DAWNTOOLS_RANGE1 then
-			SlashCmdList.DAWNTOOLS_RANGE = function() DT.Tools.Open("range") end
-			SLASH_DAWNTOOLS_RANGE1 = "/dtrange"
-		end
+		DT.Tools.Slash("RANGE", "/dtrange", "range")
 		R.Apply()
 	end,
 	selfTest = function(_, Try)

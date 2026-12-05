@@ -1,5 +1,5 @@
 -- DawnTools :: DB sync
--- The store of Core/DB.lua, passed between guild members: the sixth kind of shared data (docs/DATA.md, 4).
+-- The store of Core/DB.lua, passed between guild members (docs/DATA.md, 4).
 -- Off until the player says yes; with it off nothing is sent and nothing is taken in. No name is in any of it.
 --
 -- How two installs become the same:
@@ -69,7 +69,8 @@ local function Say(to, kind, body)
 	local id, i = seq, 0
 	local function Piece()
 		i = i + 1
-		if i > n or gone[to] then return end
+		-- (asked again before every piece: a fight begun, a dungeon entered, the sharing switched off meanwhile)
+		if i > n or gone[to] or DT.Comms:Why() or not DT:Shares() then return end
 		whispered[to] = GetTime()
 		comm:SendCommMessage(PREFIX, ("%s%d:%d:%d;%s"):format(kind, id, i, n, data:sub((i - 1) * PIECE + 1, i * PIECE)), "WHISPER", to, "BULK", Piece)
 	end

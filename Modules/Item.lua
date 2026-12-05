@@ -17,7 +17,7 @@ DT.Item = I
 --                      x = its Equip / Use / Chance-on-hit lines, lower case,
 --                      rs, rn = the skill it asks for and how high ("Blacksmithing", 125), nil for none }
 --                      (shared by all profiles; v: an entry of an older shape is learned anew)
--- db: min, max (required level), quality (at least), usable, source, stats (the text of the box), class, group, leaf
+-- db: min, max (required level), quality (at least), usable, favsOnly, source, stats (the text of the box), class, group, leaf
 
 I.BATCH = 200
 local FIELDS = { "name", "requiredLevel", "itemLevel", "class", "subClass", "npcDrops", "objectDrops", "itemDrops", "vendors",
@@ -50,6 +50,7 @@ I.rewards = {} -- [quest] = { item entry, ... }: what a quest gives, turned roun
 local reading
 local ready, missing = false, false
 local fromStore, stale = false, false -- read from DawnTools' own database; which has changed since
+local readAt = -1000 -- when the last reading began (the store's changes are read again once in 30 s at most)
 local dirty = true
 local catalog -- the kinds of item there are, their groups, and the items of each group
 
@@ -123,13 +124,14 @@ end
 
 function I.Start()
 	-- (read from the store, which has more now, or was empty: read anew)
-	if stale and not reading then
+	if stale and not reading and (missing or GetTime() - readAt >= 30) then
 		index, I.rewards, catalog = {}, {}, nil
 		ready, missing, stale, dirty = false, false, false, true
 	end
 	if not ready and not reading and not missing then
 		local lib = Lib()
 		if lib then
+			readAt = GetTime()
 			reading = coroutine.create(function() ReadAll(lib) end)
 		else
 			missing = true
@@ -242,7 +244,8 @@ function I.Know(id)
 	local whole = tip ~= nil
 	tip = tip or { x = "" }
 	k = { v = FACTS, q = quality or 1, e = slot or "", s = {}, x = (tip.x or ""):sub(1, 400), rs = tip.skill, rn = tip.rank }
-	if tip.learned ~= nil or tip.x then learned[id] = tip.learned or false end
+	-- (a tooltip that never came whole says nothing of whether the recipe is known)
+	if whole and (tip.learned ~= nil or tip.x) then learned[id] = tip.learned or false end
 	local get = (C_Item and C_Item.GetItemStats) or GetItemStats
 	local ok, stats = pcall(function() return get and get("item:" .. id) end)
 	for key, value in pairs(ok and type(stats) == "table" and stats or {}) do
@@ -317,7 +320,7 @@ function I.Find(text, f)
 	local pool = {}
 	for _, e in ipairs(index) do
 		local ok = (not f.min or e.req >= f.min) and (not f.max or e.req <= f.max) and (not f.source or e.src[f.source])
-			and (not f.class or e.c == f.class)
+			and (not f.class or e.c == f.class) and (not f.favsOnly or DT.Favs.Is(e.id))
 		if ok and f.class and f.group ~= nil then ok = (cat.Place({ c = e.c, s = e.s, e = "" })) == f.group end
 		if ok and who then ok = e.req <= level and DT.Market.View.MayUse(e.c, e.s, who) end
 		if ok then pool[#pool + 1] = e end
@@ -374,7 +377,15 @@ end
 ---------------------------------------------------------------------------
 
 local LISTED = 12
--- lines for the detail window: { text =, npc = id / quest = id (what a click does) }, headed by kind
+-- a vendor of the other faction (as Food's Friendly says it, turned round)
+local function Foe(npc)
+	local ok, to = pcall(function() return DT.DB.Q("npc", npc, "friendlyToFaction") end)
+	if not ok or type(to) ~= "string" then return false end
+	local mine = UnitFactionGroup and UnitFactionGroup("player")
+	return not (to == "AH" or type(mine) ~= "string" or to == mine:sub(1, 1))
+end
+-- lines for the detail window: { text =, npc = id / quest = id (what a click does), name, zone, level (a number or nil),
+-- mob (where there is one), foe (a vendor of the other faction) }, headed by kind
 function I.Sources(e)
 	local DBx, out = DT.DB, {}
 	if not Lib() then return out end
@@ -404,18 +415,24 @@ function I.Sources(e)
 			zone = fact.dungeon, mob = fact.boss, level = npc.max and npc.max > 0 and npc.max or nil }
 	end)
 	Block("Dropped by", DBx.Only(drops, "npc", "questie"), Npc)
-	Block("Sold by", DBx.Only(DBx.RelTo("sells", "item", e.id), "npc", "questie"), Npc)
+	Block("Sold by", DBx.Only(DBx.RelTo("sells", "item", e.id), "npc", "questie"), function(fact)
+		local line = Npc(fact)
+		line.foe = Foe(fact.id) or nil
+		return line
+	end)
 	Block("Found in", DBx.Only(drops, "object", "questie"), function(fact)
 		local object = DBx.Get("object", fact.id) or {}
 		local zone = Zone(object.zone)
-		return { text = (object.name or ("object " .. fact.id)) .. (zone and ("  |cff6699cc" .. zone .. "|r") or "") }
+		local name = object.name or ("object " .. fact.id)
+		return { text = name .. (zone and ("  |cff6699cc" .. zone .. "|r") or ""), name = name, zone = zone }
 	end)
 	Block("Inside", DBx.Only(drops, "item", "questie"), function(fact)
-		return { text = DBx.Q("item", fact.id, "name") or ("item " .. fact.id) }
+		local name = DBx.Q("item", fact.id, "name") or ("item " .. fact.id)
+		return { text = name, name = name }
 	end)
 	local function Quest(fact)
 		local name = DBx.Q("quest", fact.id, "name") or ("quest " .. fact.id)
-		return { text = name, quest = fact.id, zone = Zone(tonumber(DBx.Q("quest", fact.id, "zoneOrSort"))), mob = name }
+		return { text = name, quest = fact.id, name = name, zone = Zone(tonumber(DBx.Q("quest", fact.id, "zoneOrSort"))), mob = name } -- (mob: Food reads a quest's name there)
 	end
 	Block("Reward of the quest", DBx.RelTo("rewards", "item", e.id), Quest)
 	Block("Starts the quest", DBx.Rel("starts", "item", e.id), Quest)
@@ -453,7 +470,7 @@ local function DrawInfo()
 		row.data = d
 		row:SetShown(d ~= nil)
 		if d then
-			row.text:SetText(d.head and ("|cffffd100" .. d.head .. "|r") or ("    " .. d.text))
+			row.text:SetText(d.head and ("|cffffd100" .. d.head .. "|r") or ((d.foe and "|cffff4040*|r " or "    ") .. d.text))
 			row:EnableMouse((d.npc or d.quest) and true or false)
 		end
 	end
@@ -527,9 +544,24 @@ function I.ShowInfo(e)
 	end
 	local k = I.Know(e.id)
 	infoLines, infoOffset = I.Sources(e), 0
+	if not Lib() then -- (no data library: the same words as the tab, cut to the window's width)
+		local line = ""
+		for word in DT.DB.NEEDS:gmatch("%S+") do
+			if #line + #word > 70 then infoLines[#infoLines + 1], line = { text = "|cffff8080" .. line .. "|r" }, word else line = line == "" and word or (line .. " " .. word) end
+		end
+		infoLines[#infoLines + 1] = { text = "|cffff8080" .. line .. "|r" }
+	end
+	local star, clicks = false, {}
+	for _, d in ipairs(infoLines) do
+		star = star or d.foe
+		if d.npc and not clicks.npc then clicks.npc, clicks[#clicks + 1] = true, "Click an NPC: waypoint." end
+		if d.quest and not clicks.quest then clicks.quest, clicks[#clicks + 1] = true, "Click a quest: its chain." end
+	end
 	info.title:SetText(Colored(e))
-	info.sub:SetText(("|cff888888Level %d, item level %d.|r %s%s"):format(e.req, e.ilvl, k and StatText(k) or "",
-		"   |cff888888Click a name: waypoint. Click a quest: its chain.|r"))
+	-- (opened from another tab by the item's number alone: no levels known to say)
+	info.sub:SetText(("%s %s%s%s"):format((e.req > 0 or e.ilvl > 0) and ("|cff888888Level %d, item level %d.|r"):format(e.req, e.ilvl) or "", k and StatText(k) or "",
+		clicks[1] and ("   |cff888888" .. table.concat(clicks, " ") .. "|r") or "",
+		star and DT.Food and DT.Food.STAR_SHORT and ("   " .. DT.Food.STAR_SHORT) or ""))
 	info:SetSize(IW, 46 + math.max(1, math.min(#infoLines, IROWS)) * IH + 24)
 	info:Show()
 	DrawInfo()
@@ -542,7 +574,7 @@ end
 
 local ROW_H, SIDE_W, TOP_H, SIDE_H = 18, 150, 50, 17
 local COLS = { { "Item", 230 }, { "Lvl", 34 }, { "iLvl", 38 }, { "Type", 110 }, { "Slot / size", 80 }, { "Source", 150 }, { "Auction", 0 } }
-local panel, side, search, countText, bar, minBox, maxBox, statBox, qualityButton, sourceButton, usableBox, learnButton
+local panel, side, search, countText, bar, minBox, maxBox, statBox, qualityButton, sourceButton, usableBox, favBox, learnButton
 local rows, heads, sideButtons, list, sections, offset, sideOffset = {}, {}, {}, {}, {}, 0, 0
 local sortCol, sortDesc
 local searchAt, state = nil, { unknown = 0, of = 0 }
@@ -556,7 +588,7 @@ end
 -- a container that says none. Kept for the session.
 local CONTAINER = 1 -- (the item class of bags, quivers and the like)
 local SLOTS_LINE = "^" .. ((CONTAINER_SLOTS or "%d Slot %s"):gsub("[%(%)%.%+%-%*%?%[%]%^%$]", "%%%0"):gsub("%%d", "(%%d+)"):gsub("%%s", ".+")) .. "$"
-local bagSlots = {}
+local bagSlots, bagAsked = {}, {}
 function I.BagSlots(id)
 	if bagSlots[id] ~= nil then return bagSlots[id] or nil end
 	if not (C_TooltipInfo and C_TooltipInfo.GetItemByID) then return nil end
@@ -578,11 +610,26 @@ local function Rebuild()
 	local found
 	if ready then found, state = I.Find(search:GetText() or "", db) else found, state = {}, { unknown = 0, of = 0 } end
 	list = {}
+	local latest = sortCol == 7 and DawnMarket and DawnMarket.API.GetLatest
 	for i, r in ipairs(found) do
 		local e = r.e
-		list[i] = { e = e, score = r.score, sort = { e.nameL, e.req, e.ilvl, e.s,
-			-- (bags by how big they are: as text, so it sorts beside the empty cells of everything else)
-			e.c == CONTAINER and ("%03d"):format(I.BagSlots(e.id) or 0) or "", e.srcText, 0 } }
+		-- (the type: by its class, then its kind within it)
+		local slots = ""
+		if sortCol == 5 and e.c == CONTAINER then
+			local n = I.BagSlots(e.id)
+			slots = ("%03d"):format(n or 0)
+			if n == nil and bagSlots[e.id] == nil and (bagAsked[e.id] or 0) < 3 then -- (its tooltip is not there yet: asked again later)
+				bagAsked[e.id] = (bagAsked[e.id] or 0) + 1
+				if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(e.id) end
+				Later()
+			end
+		end
+		list[i] = { e = e, score = r.score, sort = { e.nameL, e.req, e.ilvl, e.c * 1000 + e.s,
+			-- (bags by how big they are: as text, so it sorts beside the empty cells of everything else; read
+			-- off their tooltips only when sorted by)
+			slots, e.srcText,
+			-- (the auction price: looked up only when sorted by; none known: below every price)
+			latest and latest(e.id) or -1 } }
 	end
 	table.sort(list, function(a, b)
 		if sortCol then
@@ -671,21 +718,27 @@ local function MakeRow(i)
 		if not self.data then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		GameTooltip:SetHyperlink("item:" .. self.data.e.id)
-		GameTooltip:AddLine("Click: where it comes from. Shift-click: link in chat. Shift-right-click: its web page.", 0.5, 0.8, 1)
-		GameTooltip:AddLine("Hold Shift: compare with what you wear.", 0.5, 0.8, 1)
-		DT.Favs.Hint(GameTooltip, self.data.e.id)
-		GameTooltip:Show()
-		DT:CompareTip(self)
+		DT:ItemTipEnd(self, self.data.e.id, "Click: everywhere it comes from.")
 	end)
 	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	row:SetScript("OnMouseUp", function(self, button)
 		local d = self.data
 		if not d then return end
-		if DT:LinkClick(button, DT:GameItemLink(d.e.id, d.e.name), d.e.name, DT:ItemLink(d.e.id), d.e.id) or button == "RightButton" then return end
+		if DT:ItemClick(d.e.id, d.e.name, button) or button == "RightButton" then return end
 		I.ShowInfo(d.e)
 	end)
 	rows[i] = row
 	return row
+end
+
+-- a tooltip left up over a row that is refilled is hidden
+local function Untip(row)
+	if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(row) then GameTooltip:Hide() end
+end
+
+-- a box that holds text of the saved filter shows it again (after a profile switch), unless it is being typed in
+local function Sync(box, text)
+	if not (box.HasFocus and box:HasFocus()) and box:GetText() ~= text then box:SetText(text) end
 end
 
 local function Label(list, value)
@@ -695,60 +748,9 @@ local function Label(list, value)
 	return list[1][2]
 end
 
--- scrolled = only the window moved: the items are not gone through again
-function I.Refresh(scrolled)
-	if not panel then return end
-	local db, cat = I.db, Cat()
-	if scrolled ~= true then
-		dirty = false
-		Rebuild()
-	end
-	local fit = math.max(1, math.floor((panel:GetHeight() - TOP_H - ROW_H) / ROW_H))
-	local max = math.max(0, #list - fit)
-	offset = math.max(0, math.min(offset, max))
-	bar:SetMinMaxValues(0, max)
-	bar:SetValue(offset)
-	bar:SetShown(max > 0)
-	bar.thumb:SetSize(8, math.max(16, fit * ROW_H * fit / math.max(fit, #list)))
-	local x, xs, widths = 0, {}, {}
-	for c, col in ipairs(COLS) do
-		xs[c], widths[c] = x, col[2] > 0 and col[2] - 6 or math.max(60, panel:GetWidth() - SIDE_W - 8 - x - 16)
-		x = x + col[2]
-		heads[c]:ClearAllPoints()
-		heads[c]:SetPoint("TOPLEFT", SIDE_W + 8 + xs[c], -TOP_H)
-		heads[c]:SetSize(widths[c], ROW_H)
-		heads[c].text:SetText("|cffffd100" .. col[1] .. (sortCol == c and (sortDesc and " v" or " ^") or "") .. "|r")
-	end
-	local pending = false
-	for i = 1, math.max(fit, #rows) do
-		local d = i <= fit and list[offset + i]
-		local row = rows[i] or (d and MakeRow(i))
-		if row then
-			row.data = d or nil
-			row:SetShown(d and true or false)
-			if d then
-				-- (the rows on screen are learned as they come into view: their colour and slot fill in)
-				local e = d.e
-				local k = I.Know(e.id)
-				if not k and not GaveUp(e.id) then pending = true end
-				local price = DawnMarket and DawnMarket.API.GetLatest and DawnMarket.API.GetLatest(e.id)
-				local cells = { Colored(e), e.req > 0 and tostring(e.req) or "", e.ilvl > 0 and tostring(e.ilvl) or "",
-					cat.GroupLabel(e.c, (cat.Place({ c = e.c, s = e.s, e = "" }))) or "",
-					-- (a bag says how big it is where other things say where they are worn)
-					e.c == CONTAINER and I.BagSlots(e.id) and (I.BagSlots(e.id) .. " slots") or SlotName(k),
-					e.srcText, price and DT.Money(price) or "" }
-				for c, cell in ipairs(row.icols) do
-					cell:SetText(cells[c])
-					cell:ClearAllPoints()
-					cell:SetPoint("LEFT", xs[c], 0)
-					cell:SetWidth(widths[c])
-				end
-			end
-		end
-	end
-	if pending or state.unknown > 0 then Later() end
-	if scrolled == true then return end
-	-- the categories
+-- the categories on the left (drawn alone when only they scrolled)
+local function DrawSide()
+	local db = I.db
 	local sfit = math.max(1, math.floor((panel:GetHeight() - 6) / SIDE_H))
 	sideOffset = math.max(0, math.min(sideOffset, #sections - sfit))
 	for i = 1, math.max(sfit, #sideButtons) do
@@ -803,11 +805,72 @@ function I.Refresh(scrolled)
 			end
 		end
 	end
+end
+
+-- scrolled = only the window moved: the items are not gone through again
+function I.Refresh(scrolled)
+	if not panel then return end
+	local db, cat = I.db, Cat()
+	if scrolled ~= true then
+		dirty = false
+		Rebuild()
+	end
+	local fit = math.max(1, math.floor((panel:GetHeight() - TOP_H - ROW_H) / ROW_H))
+	local max = math.max(0, #list - fit)
+	offset = math.max(0, math.min(offset, max))
+	bar:SetMinMaxValues(0, max)
+	bar:SetValue(offset)
+	bar:SetShown(max > 0)
+	bar.thumb:SetSize(8, math.max(16, fit * ROW_H * fit / math.max(fit, #list)))
+	local x, xs, widths = 0, {}, {}
+	for c, col in ipairs(COLS) do
+		xs[c], widths[c] = x, col[2] > 0 and col[2] - 6 or math.max(60, panel:GetWidth() - SIDE_W - 8 - x - 16)
+		x = x + col[2]
+		heads[c]:ClearAllPoints()
+		heads[c]:SetPoint("TOPLEFT", SIDE_W + 8 + xs[c], -TOP_H)
+		heads[c]:SetSize(widths[c], ROW_H)
+		heads[c].text:SetText("|cffffd100" .. col[1] .. (sortCol == c and (sortDesc and " v" or " ^") or "") .. "|r")
+	end
+	local pending = false
+	for i = 1, math.max(fit, #rows) do
+		local d = i <= fit and list[offset + i]
+		local row = rows[i] or (d and MakeRow(i))
+		if row then
+			Untip(row)
+			row.data = d or nil
+			row:SetShown(d and true or false)
+			if d then
+				-- (the rows on screen are learned as they come into view: their colour and slot fill in)
+				local e = d.e
+				local k = I.Know(e.id)
+				if not k and not GaveUp(e.id) then pending = true end
+				local price = DawnMarket and DawnMarket.API.GetLatest and DawnMarket.API.GetLatest(e.id)
+				local cells = { DT.Favs.Star(e.id) .. Colored(e), e.req > 0 and tostring(e.req) or "", e.ilvl > 0 and tostring(e.ilvl) or "",
+					cat.GroupLabel(e.c, (cat.Place({ c = e.c, s = e.s, e = "" }))) or "",
+					-- (a bag says how big it is where other things say where they are worn)
+					e.c == CONTAINER and I.BagSlots(e.id) and (I.BagSlots(e.id) .. " slots") or SlotName(k),
+					e.srcText, price and DT.Money(price) or "" }
+				for c, cell in ipairs(row.icols) do
+					cell:SetText(cells[c])
+					cell:ClearAllPoints()
+					cell:SetPoint("LEFT", xs[c], 0)
+					cell:SetWidth(widths[c])
+				end
+			end
+		end
+	end
+	if pending or state.unknown > 0 then Later() end
+	if scrolled == true then return end
+	DrawSide()
 	usableBox:SetChecked(db.usable and true or false)
+	favBox:SetChecked(db.favsOnly and true or false)
+	Sync(minBox, db.min and tostring(db.min) or "") -- (after a profile switch the boxes show the old text)
+	Sync(maxBox, db.max and tostring(db.max) or "")
+	Sync(statBox, db.stats or "")
 	qualityButton.label:SetText(Label(QUALITIES, db.quality))
 	sourceButton.label:SetText(db.source and ("From: " .. db.source) or "From: anywhere")
 	learnButton:SetShown(state.capped and true or false)
-	if missing then
+	if missing or (ready and not index[1]) then -- (or nothing to list though something is held: a few things met, noted by the Finds, are no game database)
 		countText:SetText("|cffff8080" .. DT.DB.NEEDS .. "|r")
 	elseif not ready then
 		countText:SetText(("|cff888888Reading items... %d%%|r"):format(math.floor((I.progress or 0) * 100)))
@@ -833,7 +896,7 @@ local function Build(parent)
 	side:EnableMouseWheel(true)
 	side:SetScript("OnMouseWheel", function(_, delta)
 		sideOffset = sideOffset - delta * 2
-		I.Refresh()
+		DrawSide()
 	end)
 
 	search = CreateFrame("EditBox", nil, panel, "SearchBoxTemplate")
@@ -916,7 +979,16 @@ local function Build(parent)
 		offset = 0
 		I.Refresh()
 	end)
-	local statLabel = Text("Stats", usableText, 12)
+	favBox = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+	favBox:SetSize(22, 22)
+	favBox:SetPoint("LEFT", usableText, "RIGHT", 10, 0)
+	local favText = Text("Favourites", favBox, 0)
+	favBox:SetScript("OnClick", function(self)
+		db.favsOnly = self:GetChecked() and true or nil
+		offset = 0
+		I.Refresh()
+	end)
+	local statLabel = Text("Stats", favText, 12)
 	statBox = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
 	statBox:SetSize(140, 18)
 	statBox:SetPoint("LEFT", statLabel, "RIGHT", 8, 0)
@@ -939,7 +1011,7 @@ local function Build(parent)
 		GameTooltip:Show()
 	end)
 	statBox:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	I.statBox, I.qualityButton, I.sourceButton, I.usableBox, I.minBox, I.maxBox = statBox, qualityButton, sourceButton, usableBox, minBox, maxBox
+	I.statBox, I.qualityButton, I.sourceButton, I.usableBox, I.favBox, I.minBox, I.maxBox = statBox, qualityButton, sourceButton, usableBox, favBox, minBox, maxBox
 	local clear = CreateFrame("Button", nil, panel)
 	clear:SetSize(40, 18)
 	clear:SetPoint("LEFT", statBox, "RIGHT", 10, 0)
@@ -947,7 +1019,8 @@ local function Build(parent)
 	clear.label:SetPoint("LEFT")
 	clear.label:SetText("|cff80c0ffClear|r")
 	clear:SetScript("OnClick", function()
-		db.min, db.max, db.quality, db.source, db.usable, db.stats, db.class, db.group, db.leaf = nil, nil, nil, nil, nil, nil, nil, nil, nil
+		db.min, db.max, db.quality, db.source, db.usable, db.favsOnly, db.stats, db.class, db.group, db.leaf = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
+		favBox:SetChecked(false)
 		minBox:SetText("")
 		maxBox:SetText("")
 		statBox:SetText("")
@@ -964,7 +1037,7 @@ local function Build(parent)
 		h.text:SetJustifyH("LEFT")
 		h.text:SetWordWrap(false)
 		h:SetScript("OnClick", function()
-			if sortCol == c then sortDesc = not sortDesc else sortCol, sortDesc = c, false end
+			if sortCol == c then sortDesc = not sortDesc else sortCol, sortDesc = c, c == 7 end -- (prices from the dearest)
 			I.Refresh()
 		end)
 		heads[c] = h
@@ -1018,12 +1091,13 @@ DT:RegisterModule("item", {
 	title = "Items",
 	version = 1,
 	slash = "/dtitem",
-	profile = { "min", "max", "quality", "usable", "source", "stats", "class", "group", "leaf" }, -- (how it is set up: goes with a profile)
+	profile = { "min", "max", "quality", "usable", "favsOnly", "source", "stats", "class", "group", "leaf" }, -- (how it is set up: goes with a profile)
 	tab = { id = "item", title = "Items", defaultOrder = 58, under = "world", create = Build, onShow = Show },
 	onEnable = function(mod)
 		I.db = mod.db
 		I.db.known = I.db.known or {}
 		DT:On("DT_DB_UPDATE", function() stale = fromStore or missing end)
+		DT:On("DT_FAVS", function() dirty = true end)
 		DT:Background({ name = "items list", Start = I.Start, Step = I.Step })
 		DT:On("GET_ITEM_INFO_RECEIVED", function(id)
 			if not waiting[id] then return end

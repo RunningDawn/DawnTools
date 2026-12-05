@@ -712,8 +712,11 @@ local function NewClient(name, opts)
 		end,
 	}
 	if opts.auctionator then
-		env.Auctionator = { Constants = { SCAN_DAY_0 = opts.day0 }, Database = { db = opts.auctionator }, API = { v1 = {
+		-- (its public calls alone: nothing of its own tables is there to be read)
+		env.Auctionator = { API = { v1 = {
 			RegisterForDBUpdate = function(_, fn) c.auctionatorUpdate = fn end,
+			GetAuctionPriceByItemID = function(_, id) return type(opts.auctionator[id]) == "table" and opts.auctionator[id].p or opts.auctionator[id] end,
+			GetAuctionAgeByItemID = function(_, id) return type(opts.auctionator[id]) == "table" and opts.auctionator[id].age or nil end,
 		} } }
 	end
 
@@ -1036,17 +1039,14 @@ local saved = B.env.DawnToolsDB
 eq(saved.market.synced, T + 6, "logging out in step is remembered, up to the newest price held")
 step(120)
 local requests = count("REQUEST", "Bob")
--- Auctionator's table: per item, the last price (m) and per day the highest low (h), lowest low (l), most listed (a).
--- Its day 500 is today, and started 80000 seconds before BASE.
-local DAY0 = BASE - 80000 - 500 * DAY
+-- What Auctionator answers when asked for an item: its latest price and how many days old that is.
 local auctionator = {
-	["830"] = { m = 21, h = { ["500"] = 22, ["499"] = 30 }, l = { ["499"] = 20 }, a = { ["500"] = 7 } },
-	["820"] = { m = 150, h = { ["499"] = 150 }, l = {} },
-	["300"] = { m = 99, h = { ["460"] = 99 }, l = {} },
-	["g:400:20"] = { m = 5, h = { ["500"] = 5 }, l = {} },
-	["110"] = "not a table", ["600"] = { m = 1 },
+	[830] = { p = 21, age = 0 }, [820] = { p = 150, age = 1 }, [300] = { p = 99, age = 40 }, [7777] = { p = 5, age = 0 },
+	[110] = "not a price", [600] = { p = 1 },
 }
-local B2 = NewClient("Bob", { db = saved, auctionator = auctionator, day0 = DAY0 })
+saved.market.favs = saved.market.favs or {}
+saved.market.favs[830] = true -- (a favourite with no price of our own yet: asked for too)
+local B2 = NewClient("Bob", { db = saved, auctionator = auctionator })
 eq(B2.items()[100].p, 60, "prices are saved"); eq(B2.items()[100].n, "Copper Bar", "with their names")
 eq(B2.popups[1], nil, "the question is not asked twice")
 step(40)
@@ -1055,27 +1055,24 @@ eq(count("REQUEST", "Alice"), 1, "Alice, who never caught up with anyone, asks B
 eq(A.items()[7000] and A.items()[7000].p, 5, "and gets what Bob heard from others"); eq(A.M.Sync.done, true, "so she is in step too")
 check(B2.DT.Comms.peers["Alice-Smith"], "though Alice is heard")
 
--- Auctionator's history: every item and day it has, for me only
+-- Auctionator's latest price, asked through its own public calls: for what is listed here and for favourites, for me only
 local thread = B2.items()[830]
-eq(thread.p, 21, "an item only Auctionator knows: its last price"); eq(thread.o, "Auctionator", "which says where it is from")
-eq(thread.q, 7, "with the most it saw listed"); eq(thread.n, "Coarse Thread", "and a name to search by")
+eq(thread.p, 21, "a favourite only Auctionator has a price for: its latest"); eq(thread.o, "", "under no observer's name")
+eq(thread.q, 0, "no quantity is told"); eq(thread.u, nil, "and no stock: it was no look of mine"); eq(thread.n, "Coarse Thread", "with a name to search by")
 check(thread.t < Now() - 3600 and thread.t > Now() - DAY, "placed within its day, not at this minute")
-local th = L.History(thread)
-eq(#th, 2, "one price per day Auctionator scanned"); eq(th[1].min, 20, "an older day: the lowest it saw"); eq(th[2].min, 21, "today")
 eq(B2.items()[820].p, 200, "a newer price of our own stays the latest"); eq(B2.items()[820].o, "Bob Smith", "under its observer")
-eq(#L.History(B2.items()[820]), 2, "while Auctionator's earlier day joins its history")
-eq(B2.items()[300].p, 6, "days older than the history are left out"); eq(B2.items()[400].p, 300, "gear by item level is skipped")
-eq(B2.items()[110].p, 9, "and what is not a price record does no harm"); eq(B2.items()[600].p, 15, "nor one without days")
+eq(B2.items()[300].p, 6, "an older price than ours is not taken"); eq(B2.items()[7777], nil, "what is neither listed here nor a favourite is not asked for")
+eq(B2.items()[110].p, 9, "and what is not a price does no harm"); eq(B2.items()[600].p, 15, "nor a price of no known age")
 eq(B2.M.Sync.queued, 0, "Auctionator's prices are not shared")
 for _, o in ipairs(L.Since(B2.items(), 0, 99999)) do check(o.id ~= 830 and o.p ~= 150, "not when asked for everything either") end
 eq(count("PUSH", "Bob"), 1, "Bob pushed only what he saw himself")
 check(B2.auctionatorUpdate, "registered for Auctionator's updates")
-auctionator["830"].m = 19
+auctionator[830].p = 19
 B2.auctionatorUpdate()
 step(5)
-eq(B2.items()[830].p, 19, "a scan by Auctionator is taken over"); eq(#L.History(B2.items()[830]), 2, "into the same days")
+eq(B2.items()[830].p, 19, "a scan by Auctionator is taken over")
 B2.M.db.settings.auctionator = false
-auctionator["830"].m = 18
+auctionator[830].p = 18
 B2.auctionatorUpdate()
 step(5)
 eq(B2.items()[830].p, 19, "unless that is switched off")
@@ -1219,7 +1216,12 @@ do
 	-- a send the game refuses is counted as that, with its answer
 	local refused = st.refused
 	C.refuse = 7
+	local shared = C.DT.db.settings.share
+	C.DT.db.settings.share = false
+	eq(C.DT.Comms:Send("core", "TEST", "x"), false, "sharing off: nothing is sent, whoever asks"); eq(st.refused, refused, "(it did not reach the game)")
+	C.DT.db.settings.share = true
 	C.DT.Comms:Send("core", "TEST", "x")
+	C.DT.db.settings.share = shared
 	C.refuse = nil
 	eq(st.refused, refused + 1, "a refused send is counted"); check(C.DT.Comms:Report()[1]:find("last answer: 7", 1, true), "with the game's answer")
 end
@@ -1549,10 +1551,10 @@ check(A.DT.db.size and A.DT.db.size[1] > 0, "the window's size is saved")
 	eq(frame.w, 1060, "the window is as much wider as the mouse went right"); eq(frame.h, 640, "and as much taller as it went down")
 	mouse = { 100, 900 }
 	grip.scripts.OnUpdate(grip, 0.02)
-	eq(frame.w, 900, "pulled far in: no smaller than the least"); eq(frame.h, 420, "either way")
+	eq(frame.w, 960, "pulled far in: no smaller than the least"); eq(frame.h, 420, "either way")
 	mouse = { 99999, -99999 }
 	grip.scripts.OnUpdate(grip, 0.02)
-	eq(frame.w, 900 + 500 - 40, "pulled far out with the screen's size not known: a limit all the same, not as far as it is pulled"); eq(frame.h, 420 + 400 - 40, "both ways")
+	eq(frame.w, 960 + 500 - 40, "pulled far out with the screen's size not known: a limit all the same, not as far as it is pulled"); eq(frame.h, 420 + 400 - 40, "both ways")
 	local up = e.UIParent
 	local wasW, wasH, wasGH = up.w, up.h, up.GetHeight
 	up.w, up.h = 1920, 1080
@@ -1859,7 +1861,9 @@ click(section("All items"))
 click(section("Weapons"))
 local oneHanded = section("One-Handed")
 check(oneHanded, "weapons open into their groups"); eq(oneHanded.text.text, "    One-Handed", "indented once")
-check(not section("Two-Handed"), "a group nothing was seen of is not listed"); check(not section("Sub 0"), "the types wait for their group")
+check(not section("Two-Handed"), "a group nothing was seen of is not listed"); for _, w in ipairs(A.widgets) do -- (a weapon's type: the Items tab has lists of its own, of other classes)
+	check(not (w.entry and w.shown and w.entry.label == "Sub 0" and w.entry.class == 2), "the types wait for their group")
+end
 click(oneHanded)
 eq(V.group, "1h", "a group picked"); check(section("Sub 0"), "shows its weapon types")
 eq(section("Sub 0").text.text, "        Sub 0", "indented twice")
@@ -1974,7 +1978,11 @@ click(section("All items"))
 	local got = d2.Vendor(7001)
 	eq(got and got.p, 40, "the price arrives"); eq(got.v, "Grimtak", "with the vendor"); eq(got.z, "Razor Hill, Durotar", "and the place")
 	eq(d2.Row("vendor:7001").src, "guild", "as a row of what the guild learned"); eq(d2.Vendor(7002).l, true, "limited stock too")
-	eq(select(1, V2.env.DawnMarket.API.GetVendor(7001)), 40, "and it is used like one seen here"); eq(d1.Root(), d2.Root(), "both hold the same")
+	eq(select(1, V2.env.DawnMarket.API.GetVendor(7001)), 40, "and it is used like one seen here")
+	-- (of vendors: what each noted meanwhile of the items in its own bags and market is passed on at a later hello)
+	for chunk, hash in pairs(d1.Hashes()) do
+		if chunk:find("^vendor") then eq(d2.Hashes()[chunk], hash, "both hold the same of vendors: " .. chunk) end
+	end
 	check(whispers() > 0, "by whisper, as the store goes")
 	-- a new sighting travels by itself; one only seen again changes nothing
 	open(V1, "Grimtak", { { 7001, 40 }, { 7003, 9 } })
@@ -2652,6 +2660,33 @@ end)()
 	check(row[2]:find("|cffffff0080|r", 1, true), "its skill band"); eq(row[11], "|cff888888?|r", "and, the profession's window never opened, a question for whether I know it"); check(#row == 12 and #view.heads == 12 and view.heads[7].text.text:find("Where", 1, true) and view.heads[10].text.text:find("Mob", 1, true) and type(row.sort[9]) == "number", "where to get it in four columns, as on the Campsite")
 	check(view.countText.text:find("Open your First Aid window", 1, true), "the tab says how to find out")
 	for _, d in ipairs(view.list) do check(d.kind ~= nil and d.sort[2] ~= nil, "(every row is whole)") break end
+	;(function() -- a column that does not fit the window is not drawn; a click on a row opens a box with all of it
+		local function shown()
+			local n = 0
+			for _, h in ipairs(view.heads) do if h.shown ~= false then n = n + 1 end end
+			return n
+		end
+		local was = view.panel.w
+		view.panel.w = 2000
+		view.Refresh()
+		eq(shown(), 12, "a wide window: every heading")
+		view.panel.w = 764
+		view.Refresh()
+		check(shown() < 12 and view.heads[1].shown ~= false and view.heads[12].shown == false, "a narrow one: the first columns, not the last: " .. shown())
+		local xs, vis = Craft.Flow({ { "a", 100 }, { "b", 100 }, { "c", 0 } }, 250)
+		check(vis[1] and vis[2] and not vis[3] and xs[2] == 100, "one that takes what is left wants 80 of it")
+		local r
+		for _, w in ipairs(view.rows) do if w.data and w.shown ~= false then r = r or w end end
+		r.scripts.OnMouseUp(r, "LeftButton")
+		eq(view.detail.key, r.data.spell, "a click on a row: its details open under it"); check(#view.detail.lines > 0 and view.detail.shown, "with lines to read")
+		local said = {}
+		for _, line in ipairs(view.detail.lines) do said[#said + 1] = type(line) == "table" and tostring(line[1]) or tostring(line) end
+		check(table.concat(said, "|"):find("Who can make it", 1, true), "who can make it among them, whatever the window hides: " .. table.concat(said, "|"))
+		r.scripts.OnMouseUp(r, "LeftButton")
+		eq(view.detail.key, nil, "a second click shuts it")
+		view.panel.w = was
+		view.Refresh()
+	end)()
 	-- sorted by profit: the best first
 	view.heads[4].scripts.OnClick(view.heads[4])
 	eq(view.list[1].spell, 7934, "a click on Profit: the one that earns most first")
@@ -3112,6 +3147,26 @@ eq(skillOf("Stranglethorn Vale"), "|cff40ff40130-225|r", "and a better lure alre
 A.env.GetItemCount, A.env.GetWeaponEnchantInfo = nil, nil
 A.env.GetProfessionInfo = function() return "Fishing", nil, 140, 300, 0, 0, 356, 100 end
 eq(skillOf("Azshara"), "|cffffd100205-300|r", "Azshara asks for 300"); eq(skillOf("Azshara, Bay of Storms"), "|cffff4040330-425|r", "but the Bay of Storms in it for 425: a row of its own")
+;(function() -- a cast that caught nothing counts: the fish got away, or the bobber was clicked too soon
+	local e = A.env
+	e.ERR_FISH_ESCAPED, e.ERR_FISH_NOT_HOOKED = "Your fish got away!", "No fish are hooked."
+	local function total()
+		local c, a, m = 0, 0, 0
+		for _, w in pairs(Fish.Catches()) do c, a, m = c + w.casts, a + (w.away or 0), m + (w.missed or 0) end
+		return c, a, m
+	end
+	local c0, a0, m0 = total()
+	A.fire("UI_ERROR_MESSAGE", 1, "Your fish got away!")
+	A.fire("UI_ERROR_MESSAGE", 1, "No fish are hooked.")
+	A.fire("UI_ERROR_MESSAGE", 1, "Out of range.")
+	A.fire("UI_ERROR_MESSAGE", 1, nil)
+	local c1, a1, m1 = total()
+	eq(c1, c0 + 2, "two casts more, of two that caught nothing: another error is none"); eq(a1, a0 + 1, "one got away"); eq(m1, m0 + 1, "one was missed")
+	e.ERR_FISH_ESCAPED = nil
+	A.fire("UI_ERROR_MESSAGE", 1, "Your fish got away!")
+	eq(select(1, total()), c1, "a client that does not name the message: nothing is guessed from English")
+	e.ERR_FISH_ESCAPED = "Your fish got away!"
+end)()
 eq(Fish.Need("Azshara, Bay of Storms"), 425, "a spot fished in such a subzone is measured by it"); eq(Fish.Need("Azshara, Ruins of Eldarath"), 300, "any other by its zone"); eq(Fish.Need("Nowhere"), nil, "a water not in the list has no number")
 ;(function() -- how many casts land, and the zone's levels
 	eq(Fish.Chance(225, 225), 100, "at the zone's skill every cast lands"); eq(Fish.Chance(225, 130), 5, "at the least skill to cast: 5 in a hundred")
@@ -3123,7 +3178,7 @@ eq(Fish.Need("Azshara, Bay of Storms"), 425, "a spot fished in such a subzone is
 	check(said("Fishing skill"):find("(cast from 330)", 1, true), "and from which skill I could")
 	eq(foundRow[2], "", "no zone levels known: the column is blank"); eq(said("Zone levels"), nil, "and the hover leaves the line out")
 	skillOf("Stranglethorn Vale")
-	check(said("At your 240"):find("nothing gets away", 1, true), "where my skill is enough it says so")
+	check(said("At your 240"):find("nothing should get away", 1, true) and said("At your 240"):find("old-world numbers", 1, true), "where my skill is enough it says so, and by which numbers")
 	local Zone = A.DT.Zone
 	local ensure, get = Zone.Ensure, Zone.Get
 	Zone.Ensure = function() return true end
@@ -3143,7 +3198,7 @@ local popups = #A.popups
 for _, w in ipairs(A.widgets) do
 	if w.cols and w.data == gear[1] then w.scripts.OnMouseUp(w) end
 end
-eq(A.popups[#A.popups], "DAWNTOOLS_LINK", "a click on an item row offers a link"); eq(#A.popups, popups + 1, "once")
+eq(#A.popups, popups, "a plain click on an item row opens nothing: its page is Shift-right-click's, as on every tab")
 eq(A.DT:ItemLink(6533), "https://www.wowhead.com/forever/item=6533", "to the item's page")
 click(find("Button", "Spots"))
 eq(A.DT.modules.fish.hello, nil, "the module has nothing to say to the guild")
@@ -3204,8 +3259,8 @@ do -- what a food gives beyond the old list
 	eq(gives("Use: Instantly restores 100 energy."), "Energy", "energy, small as it is written")
 	eq(gives(was), "Health only", "and plain food is health only still")
 end
-eq(foodRows(Fay)[1][5], "|cff40ff40known|r", "a recipe I have"); eq(foodRows(Fay)[3][5], "|cffff4040missing|r", "one I lack")
-eq(foodRows(Fay)[1][6], "|cff40ff40You|r", "I can cook it"); eq(foodRows(Fay)[3][6], "|cff888888nobody known|r", "nobody can cook the other")
+eq(foodRows(Fay)[1][12], "|cff40ff40known|r", "a recipe I have"); eq(foodRows(Fay)[3][12], "|cffff4040missing|r", "one I lack")
+eq(foodRows(Fay)[1][13], "|cff40ff40You|r", "I can cook it"); eq(foodRows(Fay)[3][13], "|cff888888nobody known|r", "nobody can cook the other")
 FF.ticks.known.checked = true
 click(FF.ticks.known)
 eq(#foodRows(Fay), 2, "Known ticked: missing recipes are left out"); check(foodText(Fay, "All food (2)"), "from the counts too")
@@ -3244,13 +3299,15 @@ local function foodHead(title)
 		if w.kind == "Button" and w.text and w.text.text and w.text.text:find(title, 1, true) then return w end
 	end
 end
+Fay.DT.Food.panel.w = 1700 -- (wide enough for every column: one that does not fit is not drawn)
+Fay.DT.Food.Refresh()
 check(foodHead("Level").text.text:find("Level ^", 1, true), "sorted by level to start with, and the header says so")
 foodHead("Food").scripts.OnClick(foodHead("Food"))
 eq(foodRows(Fay)[1].name, "Plain Bread", "a click on a header sorts by it: names from A")
 foodHead("Food").scripts.OnClick(foodHead("Food"))
 eq(foodRows(Fay)[1].name, "Stamina Stew", "again: the other way round")
 foodHead("This character").scripts.OnClick(foodHead("This character"))
-eq(foodRows(Fay)[3][5], "|cffff4040missing|r", "by what I know: the missing ones last")
+eq(foodRows(Fay)[3][12], "|cffff4040missing|r", "by what I know: the missing ones last")
 foodHead("Level").scripts.OnClick(foodHead("Level"))
 eq(foodRows(Fay)[1].id, 5003, "and back by level")
 ;(function() -- the skill band of a recipe
@@ -3268,7 +3325,7 @@ eq(foodRows(Fay)[1].id, 5003, "and back by level")
 	check(rows[3][3]:find("|cffff8040175|r |cffffff00200|r |cff40c040210|r |cff808080220|r", 1, true), "with its band: " .. rows[3][3])
 	;(function() -- "Where to get it": a vendor of my side with the price, else a mob, else a quest; a click is a waypoint
 		local e, FoodM = Fay.env, Fay.DT.Food
-		eq(rows[3][8], "|cff888888Cooking trainer|r", "a recipe without an item: a trainer"); eq(rows[1][8], "", "nothing known of the recipe: blank")
+		eq(rows[3][7], "|cff888888trainer|r", "a recipe without an item: a trainer"); eq(rows[1][7], "", "nothing known of the recipe: blank")
 		local wasLib, wasMap, wasWay = e.LibQuestieDB, e.C_Map, Fay.DT.Npc.Waypoint
 		local NPCS = { [21] = { name = "Ally Al", zoneID = 12, friendlyToFaction = "A" }, [22] = { name = "Kira Cook", zoneID = 33, friendlyToFaction = "H" },
 			[31] = { name = "Murloc Cook", zoneID = 40, minLevel = 20, maxLevel = 21 } }
@@ -3287,13 +3344,16 @@ eq(foodRows(Fay)[1].id, 5003, "and back by level")
 		FoodM.Refresh()
 		local by = {}
 		for _, w in ipairs(Fay.widgets) do if w.fcols and w.shown and w.data then by[w.data.id] = w end end
-		local cell = by[5001].data[8]
-		check(cell:find("Buy|r |cff888888price ?|r  Kira Cook", 1, true) and cell:find("Booty Bay", 1, true) and cell:find("(+1)", 1, true), "the cell: buy, from whom, where; the price not seen yet: " .. cell)
-		check(by[5003].data[8]:find("Drop|r  Murloc Cook", 1, true) and by[5003].data[8]:find("Westfall", 1, true), "a drop: the mob and its zone: " .. by[5003].data[8])
+		local cell = by[5001].data
+		check(cell[7]:find("Buy|r |cff888888price ?|r", 1, true) and cell[7]:find("(+1)", 1, true) and not cell[7]:find("Kira", 1, true), "Where: bought, the price not seen yet, one more who sells it: " .. cell[7])
+		eq(cell[8], "Booty Bay", "Zone"); check(cell[10]:find("Kira Cook", 1, true), "Mob: who sells it: " .. cell[10])
+		local drop = by[5003].data
+		check(drop[7]:find("Drop|r", 1, true) and drop[8] == "Westfall" and drop[9] == "21" and drop[10]:find("Murloc Cook", 1, true), "a drop: how, its zone, the mob's level, the mob: " .. drop[7] .. " / " .. drop[8] .. " / " .. drop[9] .. " / " .. drop[10])
+		eq(#cell, 13, "thirteen columns"); eq(type(by[5003].data.sort[9]), "number", "the level sorts as a number")
 		eq(by[5001].where.shown, true, "the cell can be clicked"); eq(by[5002].where.shown, false, "one with nothing to go to cannot")
 		Fay.DT.DB.Put("vendor:7701", Fay.DT.DB.VendorText(40, false, "Kira Cook", "Booty Bay"))
 		FoodM.Refresh()
-		check(by[5001].data[8]:find("Buy|r " .. Fay.DT.Money(40), 1, true), "with the price once it is known: " .. by[5001].data[8])
+		check(by[5001].data[7]:find("Buy|r " .. Fay.DT.Money(40), 1, true), "with the price once it is known: " .. by[5001].data[7])
 		local went
 		Fay.DT.Npc.Waypoint = function(to) went = to end
 		by[5001].where.scripts.OnMouseUp(by[5001].where)
@@ -3301,7 +3361,7 @@ eq(foodRows(Fay)[1].id, 5003, "and back by level")
 		by[5001].where.scripts.OnEnter(by[5001].where)
 		local tip = table.concat(e.GameTooltip.lines or {}, "|")
 		check(tip:find("Sold by (2)", 1, true) and tip:find("Ally Al", 1, true), "hovering lists every source: " .. tip)
-		foodHead("Where to get it").scripts.OnClick(foodHead("Where to get it"))
+		foodHead("Where").scripts.OnClick(foodHead("Where"))
 		eq(foodRows(Fay)[1].id, 5001, "sorted by where: what is bought first")
 		CS[5001][6], CS[5003][6] = nil, nil
 		e.LibQuestieDB, e.C_Map, Fay.DT.Npc.Waypoint = wasLib, wasMap, wasWay
@@ -3311,13 +3371,13 @@ eq(foodRows(Fay)[1].id, 5003, "and back by level")
 	end)()
 	-- the Recipe column: the item that teaches it, with a hover and a link of its own
 	check(CS[3220][6] == 3679 and CS[2679][6] == 0, "the shipped list says which scroll teaches a recipe (0: a trainer)")
-	eq(rows[3][7], "|cff888888trainer|r", "no recipe item: a trainer teaches it"); eq(rows[1][7], "", "nothing known: blank")
+	eq(rows[3][6], "|cff888888trainer|r", "no recipe item: a trainer teaches it"); eq(rows[1][6], "", "nothing known: blank")
 	CS[5001][6] = 5002 -- (any item the fake client knows stands in for the scroll)
 	Fay.DT.Food.Refresh()
 	rows = foodRows(Fay)
 	local row
 	for _, w in ipairs(Fay.widgets) do if w.fcols and w.shown and w.data and w.data.id == 5001 then row = w end end
-	check(row.data[7]:find("Spirit Soup", 1, true), "a recipe item is named: " .. row.data[7]); eq(row.over.shown, true, "and its cell has a hover of its own")
+	check(row.data[6]:find("Spirit Soup", 1, true), "a recipe item is named: " .. row.data[6]); eq(row.over.shown, true, "and its cell has a hover of its own")
 	local tip, popups = Fay.env.GameTooltip, #Fay.popups
 	local linked
 	local was = tip.SetHyperlink
@@ -3326,7 +3386,7 @@ eq(foodRows(Fay)[1].id, 5003, "and back by level")
 	eq(linked, "item:5002", "which shows the recipe, not the food")
 	tip.SetHyperlink = was
 	row.over.scripts.OnMouseUp(row.over)
-	eq(#Fay.popups, popups + 1, "a click on it gives the recipe's link")
+	eq(#Fay.popups, popups, "a plain click on it opens nothing: Shift-right-click is the page's, as everywhere")
 	for _, w in ipairs(Fay.widgets) do if w.fcols and w.shown and w.data and w.data.id == 5002 then eq(w.over.shown, false, "a row without a recipe item has none") end end
 	foodHead("Recipe").scripts.OnClick(foodHead("Recipe"))
 	eq(foodRows(Fay)[1].id, 5001, "sorted by recipe: the named ones first")
@@ -3368,8 +3428,8 @@ Gus.slash("food")
 kitchen(Gus, { [3] = true })
 step(2)
 local gusRows = foodRows(Gus)
-eq(gusRows[1][6], "|cff40ff40You|r, Fay Smith", "who can cook it: me, then the guild"); eq(gusRows[2][6], "Fay Smith", "the guild alone")
-eq(gusRows[2][5], "|cffff4040missing|r", "and that I lack it")
+eq(gusRows[1][13], "|cff40ff40You|r, Fay Smith", "who can cook it: me, then the guild"); eq(gusRows[2][13], "Fay Smith", "the guild alone")
+eq(gusRows[2][12], "|cffff4040missing|r", "and that I lack it")
 check(FF.db.guild["Gus Smith"] and FF.db.guild["Gus Smith"].ids[5003] and not FF.db.guild["Gus Smith"].ids[5001], "it goes both ways")
 -- someone who comes later asks for the lists
 local Hal = NewClient("Hal")
@@ -3558,16 +3618,16 @@ do
 	click(srows[1])
 	eq(Npc.db.side, nil, "and any side again")
 	-- the waypoint: the game's own pin, the nearest spot on my map
-	rowOf("Gorak").scripts.OnMouseUp(rowOf("Gorak"))
+	rowOf("Gorak").scripts.OnMouseUp(rowOf("Gorak"), "LeftButton")
 	eq(pin[1], 1454, "the pin is on the zone's map"); eq(pin[2], 0.2, "at the spot nearest to me"); eq(pin[3], 0.3, "of the two")
 	check(B2.printed[#B2.printed]:find("Waypoint: Gorak, Orgrimmar 20.0, 30.0", 1, true), "and chat says where: " .. B2.printed[#B2.printed])
 	-- with TomTom, that is used
 	local tom
 	B2.env.TomTom = { AddWaypoint = function(_, map, x, y, opts) tom = { map, x, y, opts.title } end }
-	rowOf("Old Greyfin").scripts.OnMouseUp(rowOf("Old Greyfin"))
+	rowOf("Old Greyfin").scripts.OnMouseUp(rowOf("Old Greyfin"), "LeftButton")
 	eq(tom[1], 1413, "TomTom gets the map"); eq(tom[2], 0.4, "the place as a fraction"); eq(tom[4], "Old Greyfin", "and the name")
 	tom = nil
-	rowOf("Scripted Ghost").scripts.OnMouseUp(rowOf("Scripted Ghost"))
+	rowOf("Scripted Ghost").scripts.OnMouseUp(rowOf("Scripted Ghost"), "LeftButton")
 	eq(tom, nil, "no waypoint without a location"); check(B2.printed[#B2.printed]:find("Scripted Ghost: no known location", 1, true), "but a word about it")
 	eq(Npc.Spot(rowOf("Marshal Gorakson").data.e).map, 1429, "of two zones, one that has a map is taken")
 	-- the tooltip
@@ -4144,7 +4204,7 @@ do
 	q("The Big One") -- (listed)
 	for _, w in ipairs(qrows()) do if w.data.e.name == "The Big One" then w.scripts.OnMouseUp(w) end end
 	local chain = Quest.chain
-	eq(chain.shown, true, "a click on a quest opens its chain"); eq(chain.title.text, "Chain of: The Big One", "named")
+	eq(chain.shown, true, "a click on a quest opens its chain"); eq(chain.title.text, "Chain of: The Big One  |cff888888(2 of 4 done)|r", "named, with how far along it is")
 	eq(strip(chain.rows[1].text.text), "[8] Fish for Gorak  Gorak", "the first step, with who gives it")
 	eq(strip(chain.rows[3].text.text), "        > [12] The Big One  Lumak", "a later one indented under it")
 	eq(chain.rows[3].here.shown, true, "the quest asked about is marked"); eq(chain.rows[1].here.shown, false, "the others not")
@@ -4677,6 +4737,7 @@ do
 	there.focus = nil
 	A.fire("PLAYER_FOCUS_CHANGED")
 	eq(focus.shown, true, "unlocked, a readout shows without its unit, to be placed")
+	target.dtMoving = true -- (a drag begun with Shift held)
 	target.scripts.OnDragStop(target)
 	eq(target.placed, "free", "dragged: it stays where it was put, though above-the-portrait is on"); eq(Range.db.pos.target[1], "CENTER", "and the place is saved")
 	target.scripts.OnMouseWheel(target, 1)
@@ -4774,7 +4835,7 @@ do
 	-- what it grows from
 	eq(b.hung, "CENTER", "hung by its centre to begin with")
 	b.left, b.right, b.mid = 400, 644, 300
-	b.moving = true
+	b.dtMoving = true
 	b.scripts.OnDragStop(b)
 	eq(Tracker.db.pos[1], 522, "dragged: the place of its centre is kept"); eq(Tracker.db.pos[2], 300, "and its height")
 	click(Tracker.growButton)
@@ -4887,6 +4948,8 @@ do
 		eq(En.frame.shown, true, "switched on: the list shows"); eq(sounds, 1, "with a sound for the news")
 		-- moved as the Tracker is: only with Shift held
 		local f, moved = En.frame, 0
+		eq(En.db.settings.locked, true, "locked in place when new, as every tool on the screen is")
+		En.Set("locked", false)
 		local wasShift, wasMove = e.IsShiftKeyDown, f.StartMoving
 		f.StartMoving = function() moved = moved + 1 end
 		e.IsShiftKeyDown = function() return false end
@@ -4920,7 +4983,6 @@ do
 		A.fire("MODIFIER_STATE_CHANGED", "LSHIFT", 0)
 		eq(En.db.pos[3], 640, "Shift let go in mid-drag: it is put down where it is"); eq(clicks, false, "and clicks go through it again")
 		-- locked: Shift or no Shift, it stays
-		eq(En.db.settings.locked, false, "it is not locked to begin with")
 		En.Set("locked", true)
 		e.IsShiftKeyDown = function() return true end
 		A.fire("MODIFIER_STATE_CHANGED", "LSHIFT", 1)
@@ -4970,6 +5032,8 @@ do
 		end
 		local function mount(on) mounted = on; A.fire("PLAYER_MOUNT_DISPLAY_CHANGED"); step(1.1) end
 		A.DT.Tools.Open("carrot")
+		eq(Car.db.settings.delay, 15, "my own trinket goes back a quarter of a minute after dismounting, to begin with")
+		Car.db.settings.delay = 0 -- (at once, for what follows)
 		eq(Car.db.settings.on, false, "off to begin with"); eq(Car.db.settings.slot, 14, "the bottom trinket is the one to make room")
 		mount(true)
 		eq(worn[14], 502, "switched off: mounting changes nothing")
@@ -4984,6 +5048,20 @@ do
 		eq(asked, n, "told again while mounted: nothing more is asked of the game")
 		mount(false)
 		eq(worn[14], 502, "dismounted: my trinket is back"); eq(Car.db.back, nil, "and nothing is owed")
+		-- with a wait: off the mount for a herb and on again changes nothing
+		Car.db.settings.delay = 15
+		mount(true)
+		n = asked
+		mount(false)
+		eq(worn[14], Car.ITEM, "a wait set: a second after dismounting the carrot is still on")
+		step(5)
+		mount(true)
+		step(20)
+		eq(worn[14], Car.ITEM, "mounted again within the wait: it stays on"); eq(asked, n, "and nothing was asked of the game meanwhile")
+		mount(false)
+		step(16)
+		eq(worn[14], 502, "off the mount longer than the wait: my trinket is back")
+		Car.db.settings.delay = 0
 		-- the other slot
 		click(Car.boxes[13])
 		eq(Car.db.settings.slot, 13, "the top trinket picked"); eq(Car.boxes[13].checked, true, "its box ticked"); eq(Car.boxes[14].checked, false, "the other not")
@@ -5053,8 +5131,8 @@ do
 		env.IsCombatLog = function(f) return f.n == 2 end
 		env.GetChatWindowInfo = function(i) local w = WIN[i] if w then return w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10] end end
 		env.GetChatWindowMessages = function(i) if i == 1 then return "SAY", "GUILD" end if i == 3 then return "WHISPER" end end
-		env.GetChatWindowChannels = function(i) if i == 3 then return "Trade - City", 0, "LookingForGroup", 0 end end
-		env.GetChannelList = function() return 1, "General", false, 2, "Trade - City", false end
+		env.GetChatWindowChannels = function(i) if i == 3 then return "Trade - City", 0, "Dawn", 0 end end
+		env.GetChannelList = function() return 1, "General", false, 2, "Trade - City", false, 3, "Dawn", false end
 		env.ChatTypeInfo = { SAY = { r = 1, g = 1, b = 1 }, GUILD = { r = 0.2, g = 1, b = 0.2 } }
 		for _, name in ipairs({ "JoinPermanentChannel", "FCF_SetWindowName", "FCF_SetChatWindowFontSize", "FCF_SetWindowColor", "FCF_SetWindowAlpha",
 			"ChatFrame_RemoveAllMessageGroups", "ChatFrame_AddMessageGroup", "ChatFrame_RemoveAllChannels", "ChatFrame_RemoveChannel", "ChatFrame_AddChannel", "FCF_Close",
@@ -5069,18 +5147,19 @@ do
 	end
 	local L = C.Capture()
 	eq(L.windows[3].name, "Trade", "a window: its name"); eq(L.windows[3].docked, nil, "not docked"); eq(L.windows[3].pos[3], 30, "so its place is kept")
-	eq(L.windows[1].groups[2], "GUILD", "what it shows"); eq(L.windows[3].chans[2], "LookingForGroup", "and its channels")
-	eq(L.colors.GUILD[2], 1, "the colours"); eq(L.channels[2], "Trade - City", "the channels joined")
+	eq(L.windows[1].groups[2], "GUILD", "what it shows"); eq(L.windows[3].chans[2], "Dawn", "and its channels")
+	eq(L.colors.GUILD[2], 1, "the colours"); eq(table.concat(L.channels, ","), "Dawn", "the channels I joined myself: those the game joins in every zone are left out")
+	check(C.Own(nil, "General - Elwynn Forest") and C.Own(nil, "Trade") and C.Own(nil, "LookingForGroup") and not C.Own(3, "Dawn"), "the game's own, by their names; a channel of mine is not, whatever its number")
 	eq(C.Save("  "), false, "a layout needs a name")
 	eq(C.Save("Main"), true, "saved by name"); eq(C.db.layouts.Main.windows[1].name, "General", "and kept")
 	C.db.layouts.Main.at = -1
 	eq(C.Save(""), true, "no name typed: saved over the one picked"); check(C.db.layouts.Main.at ~= -1, "written anew")
 	Z.env.GetChatWindowChannels = function(i) if i == 3 then return "Trade - City", 0, "Old", 0 end end
 	-- put back: on another character, where it is not so
-	C.db.layouts.Main.channels[3] = "LookingForGroup"
+	C.db.layouts.Main.channels[2], C.db.layouts.Main.channels[3] = "Other", "General - Old Zone" -- (a layout saved by an older version may hold a zone's)
 	calls = {}
 	eq(C.Load("Main"), 3, "put back: three windows")
-	eq(Count("JoinPermanentChannel", nil), 1, "only a channel not joined is joined"); eq(calls[1][2], "LookingForGroup", "the missing one, first")
+	eq(Count("JoinPermanentChannel", nil), 1, "only a channel not joined is joined"); eq(calls[1][2], "Other", "the missing one, first: a zone's channel of another place is never joined")
 	eq(Count("ChatFrame_AddMessageGroup"), 3, "what each window shows (not the combat log's filters)")
 	eq(Count("ChatFrame_AddChannel"), 1, "a channel the window lacks is added"); eq(Count("ChatFrame_RemoveChannel"), 1, "one too many taken off")
 	eq(Count("ChatFrame_RemoveAllChannels"), 0, "the ones that are right are not touched")
@@ -5120,7 +5199,7 @@ do
 	A.env.GetFramerate = function() return 24.6 end
 	Fps.Set("on", true)
 	eq(f.shown, true, "switched on: shown"); eq(f.text.text, "25 fps", "the game's frame rate, rounded")
-	eq(f.box.shown, true, "unlocked: a box to drag"); eq(f.grip.shown, true, "and a corner to size it by")
+	eq(f.box.shown, true, "unlocked: a box to drag"); eq(f.grip.shown, false, "the corner to size it by waits for Shift, as the dragging does")
 	f.scripts.OnUpdate(f, 1)
 	A.env.GetFramerate = function() return 60 end
 	f.scripts.OnUpdate(f, 1)
@@ -5138,6 +5217,7 @@ end
 -- Mitigation: armor's share and how often I am not hit, on screen
 do
 	local G, e = A.DT.Mitigation, A.env
+	G.keep = 0 -- (what it keeps for 5 seconds is asked anew each time here: the checks change what the game answers)
 	local wasLevel, wasExists = e.UnitLevel, e.UnitExists
 	eq(G.f.shown, false, "Mitigation is off to begin with")
 	eq(G.Armor(5500, 60), 50, "the old game's armor share: 5500 armor against level 60 is half")
@@ -5178,6 +5258,8 @@ do
 	e.GetHitModifier = function() return 30 end
 	eq(G.Read().hit, 100, "and no more than all of them land")
 	e.GetHitModifier = nil
+	eq(G.db.settings.locked, true, "locked in place when new")
+	G.Set("locked", false)
 	eq(G.f.blue, true, "to be dragged: blue")
 	G.Set("locked", true)
 	eq(G.f.blue, false, "locked: dark")
@@ -5404,7 +5486,8 @@ do
 	eq(driver.shown, false, "locked and idle: nothing")
 	Mp5.ticks.locked.checked = false
 	click(Mp5.ticks.locked)
-	eq(driver.shown, true, "unlocked: it is shown, to be placed"); eq(f.part, 1, "standing still and full, not counting"); eq(f.box.shown, true, "with a box to drag it by"); eq(f.grip.shown, true, "and a corner to size it by")
+	eq(driver.shown, true, "unlocked: it is shown, to be placed"); eq(f.part, 1, "standing still and full, not counting"); eq(f.box.shown, true, "with a box to drag it by"); eq(f.grip.shown, false, "the corner to size it by waits for Shift")
+	f.dtMoving = true -- (a drag begun with Shift held)
 	f.scripts.OnDragStop(f)
 	eq(Mp5.db.pos.bar[1], "CENTER", "where it was dragged is saved, per look"); eq(Mp5.db.pos.clock, nil, "another look keeps its own place")
 	f.w, f.h = 200, 10
@@ -6456,8 +6539,9 @@ end
 	check(head.score.text:find("^10 ") and head.score.text:find("5%%"), "its worth, and how that stands against the list's item: " .. head.score.text)
 	check(G.slots[2].name.text:find("nothing worn", 1, true), "an empty slot says so"); eq(G.slots[2].icon.texture, "Interface\\PaperDoll\\UI-Backpack-EmptySlot", "with the empty picture")
 	eq(#G.slots, 17, "every slot is on the left")
+	tip.lines = {}
 	head.scripts.OnEnter(head)
-	eq(tip.lines[#tip.lines], "item:9001", "a slot shows its item's tooltip")
+	eq(tip.lines[1], "item:9001", "a slot shows its item's tooltip"); check(table.concat(tip.lines, "|"):find("Shift-click: link in chat", 1, true), "ending as every item row's does")
 	-- the right side: at every level the list of the slot clicked, the head to begin with
 	local L = G.lines
 	eq(G.head.text, "Head", "the list of a slot, the head to begin with")
@@ -6491,9 +6575,10 @@ end
 		X.DT.DB.RelTo, X.DT.DB.Q = relTo, q
 	end
 	check(Row(9014).from.text:find("Dungeon", 1, true), "a dungeon drop: " .. Row(9014).from.text); check(Row(9011).from.text:find("Crafted", 1, true), "crafted"); check(Row(9012).from.text:find("World Drop", 1, true), "a world drop not seen on the auction house")
+	tip.lines = {}
 	Row(9014).item.scripts.OnEnter(Row(9014).item)
-	eq(tip.lines[#tip.lines - 1], "item:9014", "a line shows its item's tooltip")
-	check(tip.lines[#tip.lines]:find("lock", 1, true), "and says a right-click locks it")
+	eq(tip.lines[1], "item:9014", "a line shows its item's tooltip")
+	check(table.concat(tip.lines, "|"):find("lock", 1, true), "and says a right-click locks it")
 	Row(9014).item.scripts.OnClick(Row(9014).item, "RightButton")
 	eq(B.Locks()[1], 9014, "a right-click locks it in the slot"); check(G.head.text:find("1 locked", 1, true), "the heading says so"); check(G.slots[1].name.text:find("[L]", 1, true), "and the slot shows it")
 	B.Lock(1); eq(B.Locks()[1], nil, "unlocked again")
@@ -6894,6 +6979,9 @@ end)()
 	eq(heads, 6, "of ten cowls the best six go into the set"); eq(s.bis.rows[1], 9103, "the best of them is its head")
 	check(s.bis.score > 0, "a set for a class that has no list of its own")
 	-- my own class: the same, and what I do not own is an upgrade
+	e.CanDualWield = function() return false end
+	B.Pick("warrior-protection"); eq(table.concat(B.Profile().hands, ","), "shield", "not wielding two yet: a profile that names its own hands keeps to them")
+	B.Pick("warrior-fury"); eq(table.concat(B.Profile().hands, ","), "2h,shield,held", "one of two weapons alone: any other way to hold them until then")
 	e.CanDualWield = function() return true end -- (at level 10: the client says this warrior already wields two)
 	B.Pick("warrior-fury")
 	Look()
@@ -7115,12 +7203,12 @@ end)()
 	local B, e, BL = X.DT.Bis, X.env, X.DT.BisLogic
 	-- the spec I am, from the talent trees
 	eq(B.Default(), nil, "no points spent: nothing can be told"); eq(B.Raw().id, "warrior-arms", "and the first of the class is shown")
-	points = { 5, 31, 15 }
+	B.pts, points = nil, { 5, 31, 15 } -- (B.pts: the points as last read, kept until the game says they changed)
 	eq(B.Default(), "warrior-fury", "the tree with the most points"); eq(B.Raw().id, "warrior-fury", "is the spec the tab opens on")
-	points = { 0, 5, 46 }; eq(B.Raw().id, "warrior-protection", "a tank's tree is its spec: the plain profile of it")
-	points = { 10, 10, 0 }; eq(B.Raw().id, "warrior-arms", "equal trees: the first")
-	spec = "later"; points = { 0, 0, 40 }; eq(B.Raw().id, "warrior-protection", "the later layout of the call is read too")
-	spec, points = "tabs", { 5, 31, 15 }
+	B.pts, points = nil, { 0, 5, 46 }; eq(B.Raw().id, "warrior-protection", "a tank's tree is its spec: the plain profile of it")
+	B.pts, points = nil, { 10, 10, 0 }; eq(B.Raw().id, "warrior-arms", "equal trees: the first")
+	spec = "later"; B.pts, points = nil, { 0, 0, 40 }; eq(B.Raw().id, "warrior-protection", "the later layout of the call is read too")
+	spec, points, B.pts = "tabs", { 5, 31, 15 }, nil
 	B.Pick("warrior-arms")
 	eq(B.Raw().id, "warrior-arms", "a spec picked by hand wins"); eq(B.db.pick[B.me], "warrior-arms", "and is kept for the character")
 	B.db.pick[B.me] = nil
@@ -7128,7 +7216,7 @@ end)()
 	B.PickClass("MAGE"); B.PickClass("WARRIOR")
 	eq(B.db.pick[B.me], "warrior-fury", "back to my class with nothing picked: my spec")
 	B.db.pick[B.me] = nil
-	e.GetTalentTabInfo, e.GetSpecialization = nil, function() return 2 end
+	e.GetTalentTabInfo, e.GetSpecialization, B.pts = nil, function() return 2 end, nil
 	eq(B.Raw().id, "warrior-fury", "a client that names the active spec only: its place is the tree")
 	e.GetSpecialization = nil
 	eq(B.Raw().id, "warrior-arms", "no talent function at all: the first of the class")
@@ -7303,6 +7391,30 @@ end)()
 	e.GetNumTalentTabs, e.GetNumTalents, e.GetTalentInfo = function() return 3 end, function() return 2 end, function(tab, i) return tab == 3 and i == 2 and "Anticipation" or "Other", "", 1, 1, 3, 5 end
 	eq(B.TalentDef(), 12, "Anticipation: three of five points, twelve of its twenty")
 	check(B.TalentLeft(B.WornDefense() - 12) == 12 and B.TalentLeft(B.WornDefense()) == 0, "what a sheet's defense lacks of it: all or none")
+	do -- an enchant on what I wear: read off its tooltip, counted where the game does not say the defense
+		local BL = X.DT.BisLogic
+		local s = BL.Enchant({ "Enchanted: Ranged Attack Power +24/Stamina +10/Hit +1%", "+4 All Stats", "Defense +7" })
+		check(s.rap == 24 and s.sta == 14 and s.hit == 1 and s.shit == 1 and s.def == 7 and s.agi == 4, "an enchant's line in either order, several in one, all stats")
+		eq(BL.Enchant({ "+20 Hit" }).hit, 2, "a number without a percent sign is rating")
+		local worn, tip, was = e.GetInventoryItemLink, e.C_TooltipInfo, B.WornDefense()
+		local at, id, wore = 1, 99601, e.GetInventoryItemID
+		e.GetInventoryItemID = function(_, slot) return slot == at and id or nil end
+		B.db.base = {}; B.Stale(); step(3)
+		was = B.WornDefense()
+		local link = "|Hitem:" .. tostring(id) .. ":923:0:0:0:0:0:0|h[Chest]|h"
+		e.GetInventoryItemLink = function(_, slot) return slot == at and link or nil end
+		e.C_TooltipInfo = { GetHyperlink = function(l) return { lines = { { leftText = "Chest" }, { leftText = "100 Armor" }, l:find(":923:", 1, true) and { leftText = "Defense +7" } or nil } } end }
+		local before = tonumber(Defense():match("(%d+) / 340"))
+		eq(B.WornDefense(), was + 7, "its defense is in what I wear")
+		eq(B.TalentLeft(B.WornDefense() - 12), 12, "and does not hide a talent the sheet left out")
+		B.db.base = {}; B.Stale(); step(3)
+		eq(tonumber(Defense():match("(%d+) / 340")), before + 7, "and in the tab's defense: " .. tostring(Defense()))
+		eq(next(B.EnchOf("|Hitem:5:0:0|h[x]|h")), nil, "no enchant: nothing")
+		e.C_TooltipInfo = { GetHyperlink = function(l) return { lines = l:find(":923:", 1, true) and { { leftText = "a" }, { leftText = "b" }, { leftText = "c" }, { leftText = "d" } } or { { leftText = "a" } } } end }
+		eq(B.EnchOf("|Hitem:6:923:0|h[y]|h"), nil, "a tooltip not whole yet: not read, asked again")
+		e.GetInventoryItemLink, e.C_TooltipInfo, e.GetInventoryItemID = worn, tip, wore
+		B.db.base = {}; B.Stale(); step(3)
+	end
 	do -- a talent's own words
 		local T = X.DT.BisLogic.TalentStats
 		eq(T("Increases your Defense skill by 20.").def, 20, "defense"); eq(T("Increases your chance to hit with melee weapons by 3%.").hit, 3, "melee hit"); eq(T("Increases your chance to hit with melee weapons by 3%.").shit, nil, "not the spells'")

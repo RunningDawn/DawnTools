@@ -1,12 +1,13 @@
 -- DawnTools :: FPS
--- The game's own frame rate (GetFramerate), as a small number on screen: placed where it suits, locked there,
--- made bigger or smaller. Local only. Its options are the FPS sub-tab of the Tools tab.
+-- The game's own frame rate (GetFramerate), as a small number on screen: placed where it suits (hold Shift and
+-- drag, as every on-screen tool; locked it cannot be moved), made bigger or smaller. Local only. Its options are
+-- the FPS sub-tab of the Tools tab.
 
 local _, DT = ...
 local F = {}
 DT.Fps = F
 
--- db.settings: on (off until asked for), locked; db.pos = { point, relative point, x, y }; db.size = the font size
+-- db.settings: on (off until asked for), locked (how it starts), tips; db.pos = { point, relative point, x, y }; db.size = the font size
 local SIZE, MIN, MAX = 14, 8, 48
 local EVERY = 0.5 -- (seconds between redraws: the game's own number is an average over about a second)
 
@@ -38,9 +39,7 @@ function F.Apply()
 	f.text:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", size, "")
 	f.box:SetShown(unlocked)
 	f.name:SetShown(unlocked)
-	f.grip:SetShown(unlocked)
-	f:EnableMouse(unlocked)
-	f:EnableMouseWheel(unlocked)
+	DT.Tools.Sync(f) -- (the corner, the wheel and the clicks: while Shift is held)
 	f:SetShown(s.on and true or false)
 	if s.on then Draw() end
 	if sizeText then sizeText:SetText(tostring(size)) end
@@ -71,11 +70,8 @@ end
 local function MakeFrame()
 	f = CreateFrame("Frame", nil, UIParent)
 	f:SetFrameStrata("HIGH")
-	f:SetClampedToScreen(true)
-	f:SetMovable(true)
 	f:SetResizable(true)
 	if f.SetResizeBounds then f:SetResizeBounds(MIN * 4.2, MIN * 1.5, MAX * 4.2, MAX * 1.5) end
-	f:RegisterForDrag("LeftButton")
 	f.box = f:CreateTexture(nil, "BACKGROUND")
 	f.box:SetAllPoints()
 	f.box:SetColorTexture(0.2, 0.6, 1, 0.25)
@@ -85,17 +81,15 @@ local function MakeFrame()
 	f.text:SetShadowOffset(1, -1)
 	f.name = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	f.name:SetPoint("BOTTOM", f, "TOP", 0, 4)
-	f.name:SetText("FPS (drag; corner or wheel: size)")
-	f:SetScript("OnDragStart", function(self) if not F.db.settings.locked then self:StartMoving() end end)
-	f:SetScript("OnDragStop", function(self)
-		self:StopMovingOrSizing()
-		Keep()
-	end)
-	f:SetScript("OnMouseWheel", function(_, delta) F.Resize(delta) end)
-	-- the corner to pull it bigger by: the font follows the height
+	f.name:SetText("FPS (Shift and drag)")
+	-- the corner to pull it bigger by: the font follows the height (there while Shift is held)
 	f.grip = CreateFrame("Button", nil, f)
 	f.grip:SetSize(10, 10)
 	f.grip:SetPoint("BOTTOMRIGHT", 4, -4)
+	f.grip:Hide()
+	DT.Tools.Movable(f, { settings = function() return F.db.settings end, title = "FPS", save = Keep, wheel = F.Resize,
+		lines = { "The game's frame rate. " .. DT.Tools.SIZE },
+		shift = function(on) f.grip:SetShown(on) end })
 	local corner = f.grip:CreateTexture(nil, "OVERLAY")
 	corner:SetAllPoints()
 	corner:SetColorTexture(1, 1, 1, 0.7)
@@ -145,7 +139,8 @@ local function Build(panel)
 		y = y - 24
 	end
 	Tick("on", "Show FPS")
-	Tick("locked", "Locked (unticked: drag it, pull its corner, or turn the mouse wheel over it)")
+	Tick("locked", "Locked (untick it to move the number: hold Shift and drag)")
+	Tick("tips", "Show the tooltip when hovering the number (how to move it)")
 	y = y - 6
 	local label = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	label:SetPoint("TOPLEFT", 8, y - 4)
@@ -165,6 +160,8 @@ local function Build(panel)
 	sizeText:SetJustifyH("CENTER")
 	F.bigger = Button("+", 114, 22, function() F.Resize(1) end)
 	F.reset = Button("Reset place and size", 152, 150, F.Reset)
+	y = y - 26
+	Line("GameFontDisableSmall", DT.Tools.SIZE .. " With Shift held, a corner shows: pull it to change the size too.")
 	F.ticks = ticks
 	F.Apply()
 end
@@ -174,12 +171,13 @@ DT:RegisterModule("fps", {
 	profile = { "pos", "size" }, -- (what of its saved table is how it is set up: goes with a profile)
 	title = "FPS",
 	version = 1,
-	defaults = { on = false, locked = false },
+	defaults = { on = false, locked = true, tips = true },
 	onEnable = function(mod)
 		F.db = mod.db
 		MakeFrame()
 		DT:RegisterTool({ id = "fps", title = "FPS", order = 25, create = Build, onShow = F.Apply,
 			active = function() return F.db.settings.on end })
+		DT.Tools.Slash("FPS", "/dtfps", "fps")
 		F.Apply()
 	end,
 	selfTest = function(_, Try)

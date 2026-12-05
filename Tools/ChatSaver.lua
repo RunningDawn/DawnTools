@@ -46,10 +46,33 @@ function C.Capture()
 	end
 	local list = GetChannelList and { GetChannelList() } or {}
 	for k = 1, #list, 3 do
-		if type(list[k + 1]) == "string" then L.channels[#L.channels + 1] = list[k + 1] end
+		-- (id, name, disabled: one the game switched off here is not mine to keep either)
+		if type(list[k + 1]) == "string" and not list[k + 2] and not C.Own(list[k], list[k + 1]) then L.channels[#L.channels + 1] = list[k + 1] end
 	end
 	return L
 end
+
+-- A channel the game manages itself: it joins it in each zone ("General - Elwynn Forest", Trade, LocalDefense,
+-- LookingForGroup, WorldDefense) and names it after the zone, so a layout must neither keep it nor join it elsewhere.
+-- The client says it by the number (1 to 4 are the game's) and by the names of its own channel categories; where a
+-- client lacks those, the English names.
+-- ponytail: a guess for another language's client that lacks the constants, and for a channel a player joined into
+-- slots 1 to 4 by hand; the game's own list of such channels is not known to addons.
+local OWN
+local function Own(id, name)
+	if type(name) ~= "string" then return false end
+	if not OWN then
+		OWN = {}
+		-- (pairs: a constant this client lacks leaves a hole that would end an ipairs)
+		for _, n in pairs({ g = _G.GENERAL, t = _G.TRADE, l = _G.LOCAL_DEFENSE, w = _G.WORLD_DEFENSE, f = _G.LOOKING_FOR_GROUP, "General", "Trade",
+			"LocalDefense", "WorldDefense", "LookingForGroup" }) do
+			if type(n) == "string" then OWN[(n:lower():gsub("%s", ""))] = true end
+		end
+	end
+	-- (the name, or what stands before " - <zone>")
+	return OWN[((name:match("^(.-)%s+%-%s") or name):lower():gsub("%s", ""))] or false
+end
+C.Own = Own
 
 local function Call(fn, ...) if fn then pcall(fn, ...) end end
 
@@ -62,7 +85,8 @@ function C.Channels(L)
 	local list = GetChannelList and { GetChannelList() } or {}
 	for k = 1, #list, 3 do if type(list[k + 1]) == "string" then joined[list[k + 1]:lower()] = true end end
 	for _, name in ipairs(L.channels or {}) do
-		if not joined[name:lower()] then Call(JoinPermanentChannel, name, nil, 1) end
+		-- (an older layout may hold the game's own: General - <the zone it was saved in> is not a channel here)
+		if not joined[name:lower()] and not Own(nil, name) then Call(JoinPermanentChannel, name, nil, 1) end
 	end
 	for i = 1, Windows() do
 		local f, w = Frame(i), L.windows[i]
@@ -208,7 +232,8 @@ local function Build(panel)
 	end
 	Line("GameFontNormal", "Chat Saver", 20)
 	Line("GameFontHighlightSmall", "Your chat set up once, kept by name, and put back on any character: the windows and tabs, their sizes and places, "
-		.. "what each shows, the channels and the colours.", 34)
+		.. "what each shows, the channels you joined and the colours. The channels the game joins by itself in each zone (General, Trade and "
+		.. "the rest) are not kept: the game does that on every character.", 46)
 	-- save the chat as it is now
 	nameBox = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
 	nameBox:SetSize(180, 20)
@@ -258,6 +283,7 @@ DT:RegisterModule("chatsaver", {
 		C.db.layouts = type(C.db.layouts) == "table" and C.db.layouts or {}
 		DT:RegisterTool({ id = "chatsaver", title = "Chat Saver", order = 40, create = Build, onShow = C.Refresh,
 			active = function() return C.db.auto ~= nil end })
+		DT.Tools.Slash("CHATSAVER", "/dtchatsaver", "chatsaver")
 		-- the layout ticked: put back a moment after the chat windows are made (the game sets them up itself first)
 		DT:On("PLAYER_ENTERING_WORLD", function(login, reload)
 			if not (login or reload) or not (C.db.auto and C.db.layouts[C.db.auto]) then return end

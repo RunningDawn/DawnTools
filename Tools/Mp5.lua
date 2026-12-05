@@ -13,7 +13,7 @@ local _, DT = ...
 local M = {}
 DT.Mp5 = M
 
--- db.settings: on (off until asked for), locked, seconds (the number beside the bar / in the clock)
+-- db.settings: on (off until asked for), locked (how it starts: unticked, hold Shift and drag), tips, seconds (the number beside the bar / in the clock)
 -- db.look: "spark" | "bar" | "clock" | "number"
 -- db.pos[look] = { point, relative point, x, y }; db.size[look] = { width, height } (bar, clock) or a number
 -- (number: font size; spark: how thick the line is)
@@ -102,17 +102,17 @@ local function Active()
 end
 
 -- seconds left to show now, or nil when there is nothing to show. Unlocked and idle: it stands still and
--- full, so the indicator can be seen while it is put in place. (It used to run round as a demonstration,
+-- full, so the indicator can be seen while it is put in place (not the spark: it sits on the mana bar and is not moved). (It used to run round as a demonstration,
 -- which looked like a count that never stopped.)
-local function Left(now)
+local function Left(now, look)
 	if held then return RULE end
 	if endsAt and endsAt > now then return endsAt - now end
-	if not M.db.settings.locked then return RULE end
+	if not M.db.settings.locked and look ~= "spark" then return RULE end
 end
 
 local function Draw(now)
-	local left = Active() and Left(now)
 	local look = M.Look()
+	local left = Active() and Left(now, look)
 	-- (the game's mana bar came or went: laid out anew for the look that is now the one)
 	if M.laid and look ~= M.laid then return M.Apply() end
 	if not left then
@@ -182,9 +182,7 @@ function M.Apply()
 	f.back:SetShown(look == "bar" or look == "clock")
 	f.box:SetShown(unlocked)
 	f.name:SetShown(unlocked)
-	f.grip:SetShown(unlocked and (look == "bar" or look == "clock"))
-	f:EnableMouse(unlocked)
-	f:EnableMouseWheel(unlocked)
+	DT.Tools.Sync(f) -- (the corner, the wheel and the clicks: while Shift is held)
 	-- the spark: a line over the game's mana bar, as thick as asked
 	local bar = ManaBar()
 	if bar then
@@ -192,7 +190,7 @@ function M.Apply()
 		spark:SetAllPoints(bar)
 		spark.line:SetSize(Size("spark"), (bar.GetHeight and bar:GetHeight() or 10) + 4)
 	end
-	driver:SetShown(Active() and (endsAt ~= nil or held or unlocked) or false)
+	driver:SetShown(Active() and (endsAt ~= nil or held or (unlocked and look ~= "spark")) or false)
 	Draw(GetTime())
 end
 
@@ -244,11 +242,8 @@ end
 local function MakeFrames()
 	f = CreateFrame("Frame", nil, UIParent)
 	f:SetFrameStrata("MEDIUM")
-	f:SetClampedToScreen(true)
-	f:SetMovable(true)
 	f:SetResizable(true)
 	if f.SetResizeBounds then f:SetResizeBounds(12, 2, 400, 64) end
-	f:RegisterForDrag("LeftButton")
 	f.box = f:CreateTexture(nil, "BACKGROUND")
 	f.box:SetPoint("TOPLEFT", -3, 3)
 	f.box:SetPoint("BOTTOMRIGHT", 3, -3)
@@ -264,20 +259,19 @@ local function MakeFrames()
 	f.text:SetShadowOffset(1, -1)
 	f.name = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	f.name:SetPoint("BOTTOM", f, "TOP", 0, 4)
-	f.name:SetText("MP5 (drag; corner: size)")
-	f:SetScript("OnDragStart", function(self)
-		if not M.db.settings.locked then self:StartMoving() end
-	end)
-	f:SetScript("OnDragStop", function(self)
-		self:StopMovingOrSizing()
-		local point, _, relative, x, y = self:GetPoint(1)
-		M.db.pos[(M.Look())] = { point, relative, x, y }
-	end)
-	f:SetScript("OnMouseWheel", function(_, delta) M.Resize(delta) end)
-	-- the corner to pull the bar or the clock bigger by
+	f.name:SetText("MP5 (Shift and drag)")
+	-- the corner to pull the bar or the clock bigger by (there while Shift is held)
 	f.grip = CreateFrame("Button", nil, f)
 	f.grip:SetSize(10, 10)
 	f.grip:SetPoint("BOTTOMRIGHT", 4, -4)
+	f.grip:Hide()
+	DT.Tools.Movable(f, { settings = function() return M.db.settings end, title = "MP5", wheel = M.Resize,
+		lines = { "The five seconds after a mana spell, in which spirit gives no mana. " .. DT.Tools.SIZE },
+		save = function(self)
+			local point, _, relative, x, y = self:GetPoint(1)
+			M.db.pos[(M.Look())] = { point, relative, x, y }
+		end,
+		shift = function(on) f.grip:SetShown(on and (M.laid == "bar" or M.laid == "clock")) end })
 	local corner = f.grip:CreateTexture(nil, "OVERLAY")
 	corner:SetAllPoints()
 	corner:SetColorTexture(1, 1, 1, 0.7)
@@ -323,10 +317,18 @@ end
 ---------------------------------------------------------------------------
 
 local ticks, lookButton, sizeText, note = {}, nil, nil, nil
+local LOCKED_TEXT = "Locked (untick it to move it: it then stays on screen to be placed; hold Shift and drag)"
+local SPARK_TEXT = "Locked (does nothing for the spark: it sits on your mana bar and cannot be moved; pick another look to move it)"
+local lockedLabel
 
 function M.Refresh()
 	if not lookButton then return end
 	for key, box in pairs(ticks) do box:SetChecked(M.db.settings[key] and true or false) end
+	-- (the spark has no place of its own: nothing to lock or drag; its size is how thick the line is)
+	local spark = M.db.look == "spark" and not M.fell
+	ticks.locked:SetEnabled(not spark)
+	lockedLabel:SetText(spark and SPARK_TEXT or LOCKED_TEXT)
+	lockedLabel:SetTextColor(spark and 0.5 or 1, spark and 0.5 or 1, spark and 0.5 or 1)
 	for _, l in ipairs(LOOKS) do
 		if l[1] == M.db.look then lookButton.label:SetText("Look: " .. l[2]) end
 	end
@@ -363,6 +365,7 @@ local function Build(panel)
 		label:SetText(text)
 		box:SetScript("OnClick", function(self) M.Set(key, self:GetChecked()) end)
 		ticks[key] = box
+		if key == "locked" then lockedLabel = label end
 		y = y - 24
 	end
 	Tick("on", "Show MP5 (off: nothing of this tool runs)")
@@ -379,7 +382,8 @@ local function Build(panel)
 	lookButton:SetPoint("TOPLEFT", 8, y)
 	M.lookButton = lookButton
 	y = y - 28
-	Tick("locked", "Locked (unticked: it stays on screen to be placed; drag it, pull its corner, or turn the mouse wheel over it)")
+	Tick("locked", LOCKED_TEXT)
+	Tick("tips", "Show the tooltip when hovering it (how to move it)")
 	Tick("seconds", "Show the seconds (beside the bar, inside the clock)")
 	y = y - 6
 	local sizeLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -402,7 +406,10 @@ local function Build(panel)
 	M.reset = Button("Reset place and size", 176, 150, M.Reset)
 	M.test = Button("Test", 334, 60, function() M.Start() end)
 	M.sizeText = sizeText
-	y = y - 32
+	y = y - 26
+	Line("GameFontDisableSmall", DT.Tools.SIZE .. " With Shift held, a corner shows on the bar and the clock: pull it to change the size too. "
+		.. "For the spark, - and + make the line thinner or thicker.")
+	y = y - 18
 	note = Line("GameFontHighlightSmall", "")
 	M.note = note
 	y = y - 30
@@ -417,14 +424,14 @@ DT:RegisterModule("mp5", {
 	profile = { "look", "pos", "size" }, -- (what of its saved table is how it is set up: goes with a profile)
 	title = "MP5",
 	version = 1,
-	defaults = { on = false, locked = true, seconds = true },
+	defaults = { on = false, locked = true, tips = true, seconds = true },
 	onEnable = function(mod)
 		M.db = mod.db
 		local db = M.db
 		db.look, db.pos, db.size = db.look or "spark", db.pos or {}, db.size or {}
 		MakeFrames()
 		DT:On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spell)
-			if unit == "player" and CostsMana(spell) and Mine(spell) and not channelling then
+			if unit == "player" and Active() and CostsMana(spell) and Mine(spell) and not channelling then
 				-- (kept, to be read on the sub-tab: should the count run when it ought not, this says what set it off)
 				local name
 				pcall(function() name = (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(spell)) or (GetSpellInfo and GetSpellInfo(spell)) end)
@@ -453,10 +460,7 @@ DT:RegisterModule("mp5", {
 		end
 		DT:RegisterTool({ id = "mp5", title = "MP5", order = 20, create = Build, onShow = Changed,
 			active = function() return M.db.settings.on end })
-		if not SLASH_DAWNTOOLS_MP51 then
-			SlashCmdList.DAWNTOOLS_MP5 = function() DT.Tools.Open("mp5") end
-			SLASH_DAWNTOOLS_MP51 = "/dtmp5"
-		end
+		DT.Tools.Slash("MP5", "/dtmp5", "mp5")
 		M.Apply()
 	end,
 	selfTest = function(_, Try)

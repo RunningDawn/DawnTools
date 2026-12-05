@@ -82,13 +82,21 @@ local function Plain(v)
 end
 
 -- names of what I have targeted, moused over or seen a nameplate of: the kill event names nobody
-local seen, seenN, players, about = {}, 0, {}, {}
+local seen, seenN, players, about, told = {}, 0, {}, {}, {} -- (told[guid]: when a player's details were last read)
+local onMe = {} -- enemy players that have me as their target: [name] = when last seen so (see Watch)
 local function See(unit)
 	local guid, name = Plain(UnitGUID and UnitGUID(unit)), Plain(UnitName and UnitName(unit))
 	if type(guid) ~= "string" or type(name) ~= "string" then return end
+	-- (known already, a player's details read within the minute: nothing new to store)
+	if seen[guid] == name and (not IsPlayer(guid) or (told[guid] and GetTime() - told[guid] < 60)) then return end
 	if not seen[guid] then
 		seenN = seenN + 1
-		if seenN > 400 then seen, seenN = {}, 1 end -- (ponytail: emptied when full; whatever is near is seen again)
+		if seenN > 400 then -- (ponytail: emptied when full; whatever is near is seen again)
+			seen, seenN, players, about, told = {}, 1, {}, {}, {}
+			for who, at in pairs(onMe) do -- (those who have me targeted lately stay: a fight may be on)
+				if GetTime() - at > WINDOW then onMe[who] = nil end
+			end
+		end
 	end
 	seen[guid] = name
 	if IsPlayer(guid) then
@@ -112,6 +120,7 @@ local function See(unit)
 		end
 		a.race = Text(UnitRace and UnitRace(unit)) or a.race
 		a.lvl = tonumber(Plain(UnitLevel and UnitLevel(unit))) or a.lvl -- (-1: too high to be told)
+		if a.cfile and a.race and a.lvl then told[guid] = GetTime() end
 	end
 end
 
@@ -131,11 +140,10 @@ local function NameOf(guid)
 	return "Unknown"
 end
 
--- Enemy players that have me as their target: [name] = when last seen so. Where the server tells nothing of
--- who struck me, whoever had me targeted when I died is the best there is to go by.
+-- Where the server tells nothing of who struck me, whoever had me targeted when I died (onMe) is the best
+-- there is to go by.
 -- ponytail: looked at twice a second, on my target, focus, mouseover and every nameplate in view. Someone
 -- out of sight, or with another target while their damage ticks, is missed; a healer's target counts.
-local onMe = {}
 local function Watch()
 	local function Look(unit)
 		if type(unit) ~= "string" then return end
@@ -221,6 +229,7 @@ local function FromRecap()
 		hit.t, hit.at = now - math.min(newest - hit.at, WINDOW - 0.1), nil
 	end
 	taken = out
+	C.recapAt = now -- (the hits' times are from this moment: the death is put down a little later)
 	return true
 end
 
@@ -262,6 +271,12 @@ local function OnHonor(text)
 		lastKill.rec.rank, lastKill.rec.honor, dirty = rank, honor, true
 		return
 	end
+	-- (PARTY_KILL told it first but did not know the name yet: this line names that record, none is added)
+	if lastKill and lastKill.rec.name == "Unknown" and now - (lastKill.at or 0) < 5 then
+		lastKill.rec.name, lastKill.rec.rank, lastKill.rec.honor, dirty = name, rank, honor, true
+		Known(lastKill.rec, name)
+		return
+	end
 	local rec = Known(Here({ name = name, player = true, rank = rank, honor = honor, hits = {} }), name)
 	lastKill = { rec = rec, at = now }
 	Keep(C.db.kills, rec)
@@ -272,9 +287,12 @@ local function Death()
 	if now - lastDeath < 2 then return end -- (the game tells of a death in more than one way)
 	lastDeath = now
 	local by, order, last, hits, pvp = {}, {}, nil, {}, false
+	-- (hits read off the game's recap: measured from when it was read, not from now, a second or two on)
+	local ref = C.recapAt or now
+	C.recapAt = nil
 	for _, hit in ipairs(taken) do
-		if now - hit.t <= WINDOW then
-			hits[#hits + 1] = Stored(hit, now)
+		if ref - hit.t <= WINDOW then
+			hits[#hits + 1] = Stored(hit, ref)
 			if not hit.k then -- (damage: heals and the rest are in the recap, but kill nobody)
 				pvp = pvp or hit.player or false
 				local a = by[hit.name]
@@ -445,9 +463,10 @@ local VIEWS = {
 local VIEW_ORDER = { "deaths", "kills", "players" }
 local view = "deaths"
 local sortBy = { deaths = { col = 1, desc = true }, kills = { col = 1, desc = true }, players = { col = 2, desc = true } }
-local panel, side, search, countText, playersOnly, bar
+local panel, side, search, countText, playersOnly, zoneOnly, bar
 local rows, heads, sideButtons, list, offset = {}, {}, {}, {}, 0
-local onlyPlayers = false
+local onlyPlayers, thisZone = false, false
+local counts, summary = {}, "" -- what the tabs and the count line say, kept from the last rebuild
 
 -- A name in the colour of its class, where the class is known: from the record (cfile), else from what was
 -- seen of them this session. Unknown: a player in red, anything else white.
@@ -470,10 +489,10 @@ local function Where(rec)
 end
 
 -- Everybody I killed or was killed by, once each: { name, kills, deaths, t (the last meeting), rec (of it) }.
-function C.Players(only)
+function C.Players(only, zone)
 	local by, all = {}, {}
 	local function Add(name, rec, kill)
-		if not name or (only and not rec.player) then return end
+		if not name or (only and not rec.player) or (zone and rec.zone ~= zone) then return end
 		local p = by[name]
 		if not p then
 			p = { name = name, kills = 0, deaths = 0, t = 0 }
@@ -491,9 +510,19 @@ end
 
 local function Rebuild()
 	local q = (search:GetText() or ""):lower()
+	local zone = thisZone and GetRealZoneText and GetRealZoneText() or nil
+	local function Keeps(rec) return (not onlyPlayers or rec.player) and (not zone or rec.zone == zone) end
+	local all = C.Players(onlyPlayers, zone)
 	list = {}
+	for _, key in ipairs(VIEW_ORDER) do
+		local n = key == "players" and #all or 0
+		for _, rec in ipairs(key ~= "players" and C.db[key] or {}) do
+			if Keeps(rec) then n = n + 1 end
+		end
+		counts[key] = n
+	end
 	if view == "players" then
-		for _, p in ipairs(C.Players(onlyPlayers)) do
+		for _, p in ipairs(all) do
 			local about, where = p.known or p.rec, Where(p.rec)
 			local won = p.kills > p.deaths and "|cff40ff40" or p.kills < p.deaths and "|cffff6060" or "|cffffffff"
 			if q == "" or (p.name .. " " .. (about.guild or "") .. " " .. where):lower():find(q, 1, true) then
@@ -517,7 +546,7 @@ local function Rebuild()
 			row = { rec = rec, when, Tag(name, rec), rec.with or "", rec.blow and "|cff40ff40yes|r" or "|cff888888helped|r", where,
 				sort = { rec.t, name, rec.with or "", rec.blow and 1 or 0, where } }
 		end
-		if (not onlyPlayers or rec.player) and (q == "" or (name .. " " .. (rec.guild or "") .. " " .. where .. " " .. with):lower():find(q, 1, true)) then
+		if Keeps(rec) and (q == "" or (name .. " " .. (rec.guild or "") .. " " .. where .. " " .. with):lower():find(q, 1, true)) then
 			list[#list + 1] = row
 		end
 	end
@@ -766,7 +795,7 @@ local function Summary()
 	if view == "players" then
 		local kills, deaths = 0, 0
 		for _, row in ipairs(list) do kills, deaths = kills + row.player.kills, deaths + row.player.deaths end
-		if #list == 0 then return "|cff888888Nobody met yet.|r" end
+		if #list == 0 then return (C.db.kills[1] or C.db.deaths[1]) and "|cff888888Nothing matches.|r" or "|cff888888Nobody met yet.|r" end
 		return ("%d players: I killed them %d times, they killed me %d times. Click one for the fights."):format(#list, kills, deaths)
 	end
 	local n, players, count, top = 0, 0, {}, nil
@@ -777,6 +806,7 @@ local function Summary()
 		if not top or count[name] > count[top] then top = name end
 	end
 	if n == 0 then
+		if C.db[view] and C.db[view][1] then return "|cff888888Nothing matches.|r" end -- (there are some: the search or a tick hides them)
 		return view == "deaths" and "|cff888888No deaths recorded yet.|r" or "|cff888888No kills recorded yet.|r"
 	end
 	return ("%d %s, %d of them %s players. Most often: %s (%d)."):format(n, view == "deaths" and "deaths" or "kills", players,
@@ -831,15 +861,32 @@ local function MakeRow(i)
 			if rec.with then GameTooltip:AddLine("My last hit: " .. rec.with, 0.8, 0.8, 0.8) end
 		end
 		if rec.hits and rec.hits[1] then GameTooltip:AddLine("Click for the recap: every hit and heal", 0.5, 0.8, 1) end
+		GameTooltip:AddLine("Shift-click: put this line in the chat box (nothing is sent). Right-click: forget this one.", 0.5, 0.8, 1, true)
 		GameTooltip:Show()
 	end)
 	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	row:SetScript("OnMouseUp", function(self)
+	row:SetScript("OnMouseUp", function(self, button)
 		local d = self.data
 		if not d then return end
+		if not d.player then
+			local death = view == "deaths"
+			if button == "RightButton" then
+				return StaticPopup_Show("DAWNTOOLS_COMBAT_FORGET", C.Line(d.rec, death), nil, { list = view, rec = d.rec })
+			elseif IsShiftKeyDown and IsShiftKeyDown() then
+				-- (plain text into the chat line being written, opening it if none is: the player sends it, not the addon)
+				local text = C.Line(d.rec, death)
+				local insert = (ChatFrameUtil and ChatFrameUtil.InsertLink) or ChatEdit_InsertLink
+				local open = (ChatFrameUtil and ChatFrameUtil.OpenChat) or ChatFrame_OpenChat
+				if not (insert and insert(text)) and open then open(text) end
+				return
+			elseif not death and not (d.rec.hits and d.rec.hits[1]) then
+				return -- (a kill with no hits kept: the recap could only say the server hides them; the tooltip says where and when)
+			end
+		end
 		if d.player then -- (a player: over to the list of the fights with them)
 			view, offset = d.player.kills > 0 and "kills" or "deaths", 0
 			search:SetText(d.player.name)
+			GameTooltip:Hide() -- (it spoke of the row that was here)
 			return C.Refresh()
 		end
 		C.ShowRecap(d.rec, view == "deaths")
@@ -848,10 +895,29 @@ local function MakeRow(i)
 	return row
 end
 
-local function Refresh()
+-- one line about a record, as plain text: "Killed by Zed with Fireball in Elwynn Forest" / "Killed Zed in Elwynn Forest"
+function C.Line(rec, death)
+	local name = (death and rec.killer or rec.name or "Unknown") .. (rec.last and (" " .. rec.last) or "")
+	if death then return ("Killed by %s%s in %s"):format(name, rec.with and (" with " .. rec.with) or "", rec.zone or "?") end
+	return ("Killed %s in %s"):format(name, rec.zone or "?")
+end
+
+-- a record forgotten, from the list it was in
+function C.Forget(which, rec)
+	local l = C.db[which] or {}
+	for i, r in ipairs(l) do
+		if r == rec then
+			table.remove(l, i)
+			break
+		end
+	end
+	dirty = true
+	if C.Refresh then C.Refresh() end
+end
+
+-- repaints the rows from the list already built (the wheel, the bar and a resize come here)
+local function Paint()
 	if not panel then return end
-	dirty = false
-	Rebuild()
 	local cols, by = VIEWS[view], sortBy[view]
 	local fit = math.max(1, math.floor((panel:GetHeight() - TOP_H - ROW_H) / ROW_H))
 	local max = math.max(0, #list - fit)
@@ -874,6 +940,7 @@ local function Refresh()
 		local d = i <= fit and list[offset + i]
 		local row = rows[i] or (d and MakeRow(i))
 		if row then
+			if GameTooltip.IsOwned and GameTooltip:IsOwned(row) then GameTooltip:Hide() end
 			row.data = d or nil
 			row:SetShown(d and true or false)
 			for c, cell in ipairs(row.ccols) do
@@ -885,14 +952,19 @@ local function Refresh()
 		end
 	end
 	for key, b in pairs(sideButtons) do
-		local n = key == "players" and #C.Players(onlyPlayers) or 0
-		for _, rec in ipairs(key ~= "players" and C.db[key] or {}) do
-			if not onlyPlayers or rec.player then n = n + 1 end
-		end
-		b.label:SetText(("%s (%d)"):format(VIEWS[key].label, n))
+		b.label:SetText(("%s (%d)"):format(VIEWS[key].label, counts[key] or 0))
 		b.sel:SetShown(key == view)
 	end
-	countText:SetText(Summary())
+	countText:SetText(summary)
+end
+
+-- the list is rebuilt, then painted
+local function Refresh()
+	if not panel then return end
+	dirty = false
+	Rebuild()
+	summary = Summary()
+	Paint()
 end
 C.Refresh = Refresh
 
@@ -936,6 +1008,23 @@ local function Build(parent)
 		onlyPlayers, offset = self:GetChecked() and true or false, 0
 		Refresh()
 	end)
+	-- only the records of the zone I am in
+	zoneOnly = CreateFrame("CheckButton", nil, side, "UICheckButtonTemplate")
+	zoneOnly:SetSize(22, 22)
+	zoneOnly:SetPoint("LEFT", playersText, "RIGHT", 12, 0)
+	local zoneText = zoneOnly:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	zoneText:SetPoint("LEFT", zoneOnly, "RIGHT", 2, 0)
+	zoneText:SetText("This zone")
+	zoneOnly:SetScript("OnClick", function(self)
+		thisZone, offset = self:GetChecked() and true or false, 0
+		Refresh()
+	end)
+	StaticPopupDialogs.DAWNTOOLS_COMBAT_FORGET = {
+		text = "Forget this record?\n\n%s\n\nIt leaves the list on this computer.",
+		button1 = YES or "Yes", button2 = NO or "No",
+		OnAccept = function(_, d) if d then C.Forget(d.list, d.rec) end end,
+		timeout = 0, whileDead = true, hideOnEscape = true,
+	}
 
 	search = CreateFrame("EditBox", nil, panel, "SearchBoxTemplate")
 	search:SetSize(200, 20)
@@ -968,7 +1057,8 @@ local function Build(parent)
 			if by.col == c then
 				by.desc = not by.desc
 			else
-				by.col, by.desc = c, c == 1 -- (time: newest first; names from A)
+				-- (time: newest first; names from A, the Players list's first column too; its numbers and its time from the most)
+				by.col, by.desc = c, (c == 1) ~= (view == "players") and (c == 1 or c <= 4)
 			end
 			Refresh()
 		end)
@@ -992,14 +1082,14 @@ local function Build(parent)
 		value = math.floor(value + 0.5)
 		if value == offset then return end -- (Refresh sets the bar too)
 		offset = value
-		Refresh()
+		Paint()
 	end)
 	panel:EnableMouseWheel(true)
 	panel:SetScript("OnMouseWheel", function(_, delta)
 		offset = offset - delta * 3
-		Refresh()
+		Paint()
 	end)
-	panel:SetScript("OnSizeChanged", Refresh)
+	panel:SetScript("OnSizeChanged", Paint)
 	local nextUpdate = 0
 	DT.OnUpdate(panel, "tab: Combat", function()
 		if GetTime() < nextUpdate then return end
@@ -1025,6 +1115,7 @@ DT:RegisterModule("combat", {
 		-- (the combat log is never registered for: on Forever that gets the addon blocked, and guessing from
 		-- missing globals whether a client is safe is not worth it. OnLog stays for the tests, which feed it.)
 		C.open = false
+		DT:On("ZONE_CHANGED_NEW_AREA", function() if thisZone then dirty = true end end)
 		DT:On("PARTY_KILL", OnPartyKill)
 		DT:On("CHAT_MSG_COMBAT_HONOR_GAIN", OnHonor)
 		DT:On("PLAYER_TARGET_CHANGED", function() See("target") end)

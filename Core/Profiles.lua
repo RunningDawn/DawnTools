@@ -64,8 +64,10 @@ function P.Apply(db, snap)
 end
 
 local function Tables(db)
-	db.profiles, db.profileOf = db.profiles or {}, db.profileOf or {}
-	db.profile = db.profile or DEFAULT
+	-- (a saved file that was damaged: what is not of the shape begins anew, the addon still starts)
+	if type(db.profiles) ~= "table" then db.profiles = {} end
+	if type(db.profileOf) ~= "table" then db.profileOf = {} end
+	if type(db.profile) ~= "string" then db.profile = DEFAULT end
 end
 
 -- the live values are stored under the profile they belong to, and another profile's are copied in.
@@ -105,19 +107,20 @@ function P.List()
 	return out
 end
 
-local function Exists(name)
+-- (but: a profile being renamed, which may take its own name written otherwise, "work" to "Work")
+local function Exists(name, but)
 	for _, n in ipairs(P.List()) do
-		if n:lower() == name:lower() then return true end
+		if n ~= but and n:lower() == name:lower() then return true end
 	end
 	return false
 end
 
 -- a name fit for a profile, or nil and why not
-function P.Name(name)
+function P.Name(name, but)
 	name = tostring(name or ""):gsub("[%c]", ""):gsub("^%s+", ""):gsub("%s+$", "")
 	if name == "" then return nil, "A profile needs a name." end
 	if #name > MAX_NAME then return nil, ("A profile's name is %d letters at most."):format(MAX_NAME) end
-	if Exists(name) then return nil, ("There is a profile \"%s\" already."):format(name) end
+	if Exists(name, but) then return nil, ("There is a profile \"%s\" already."):format(name) end
 	return name
 end
 
@@ -132,7 +135,7 @@ end
 function P.Rename(old, new)
 	local db = DT.db
 	if old == DEFAULT then return nil, "\"Default\" keeps its name." end
-	local ok, why = P.Name(new)
+	local ok, why = P.Name(new, old)
 	if not ok then return nil, why end
 	db.profiles[ok], db.profiles[old] = db.profiles[old], nil
 	if db.profile == old then db.profile = ok end

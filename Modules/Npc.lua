@@ -8,7 +8,7 @@ local _, DT = ...
 local N = {}
 DT.Npc = N
 
--- db: favs = { [npcID] = true }, types = { [type] = true } (ticked), side, min, max, zoneOnly (the zone I am in), zone (one by name), located
+-- db: favs = { [npcID] = true } (not in the profile list below: a profile is how the tab is set up, not what was starred), types = { [type] = true } (ticked), side, min, max, zoneOnly (the zone I am in), zone (one by name), located
 
 N.BATCH = 200 -- NPCs read per frame where the client has no clock to time the reading by
 local FIELDS = { "name", "minLevel", "maxLevel", "rank", "zoneID", "friendlyToFaction", "subName", "npcFlags", "spawns" }
@@ -132,6 +132,7 @@ local function MapByName(name)
 end
 
 local function MapOf(area)
+	if area == nil then return nil end
 	if maps[area] == nil then
 		local ok, map = pcall(function() return QuestieLoader:ImportModule("ZoneDB"):GetUiMapIdByAreaId(area) end)
 		if not (ok and map) then -- (Questie there but its ZoneDB not ready: nil, not an error; the same fallbacks)
@@ -191,7 +192,7 @@ local function Entry(id, v, flagBits, seen)
 		for _, word in ipairs(t.title or {}) do is = is or (title ~= "" and title:find(word, 1, true) ~= nil) end
 		if is then names[#names + 1] = t[1] end
 	end
-	-- (its kinds as one text only, "Vendor, Repair": tens of thousands of NPCs, a table each was megabytes; the text
+	-- (its kinds as one text only, "Vendor, Repairs": tens of thousands of NPCs, a table each was megabytes; the text
 	-- searched is made when searched, not kept: see Hay)
 	e.typeText = table.concat(names, ", ")
 	e.nameL = e.name:lower()
@@ -207,7 +208,9 @@ local function ReadAll(lib)
 	for i, id in ipairs(ids) do
 		local ok, v = pcall(lib.Npc.GetAll, id, FIELDS)
 		if ok and v and type(v[1]) == "string" and v[1] ~= "" then
-			index[#index + 1] = Entry(id, v, flagBits, fromStore and lib.Npc.Get(id, "seen") or nil)
+			-- (a row that is not of the shape: left out, the reading goes on)
+			local whole, e = pcall(function() return Entry(id, v, flagBits, fromStore and lib.Npc.Get(id, "seen") or nil) end)
+			if whole and e then index[#index + 1] = e end
 		end
 		N.progress = i / #ids
 		if (stop and debugprofilestop() > stop) or (not stop and i % N.BATCH == 0) then
@@ -313,7 +316,7 @@ end
 function N.Find(text, f)
 	local words = {}
 	for word in text:lower():gmatch("%S+") do words[#words + 1] = word end
-	local here = f.zoneOnly and GetRealZoneText and GetRealZoneText() or nil
+	local here = f.zoneOnly and GetRealZoneText and DT.SamePlace(GetRealZoneText()) or nil -- (names are kept through SamePlace)
 	local mine = UnitFactionGroup and UnitFactionGroup("player") == "Alliance" and "A" or "H"
 	local pool = {}
 	for _, e in ipairs(index) do
@@ -337,6 +340,9 @@ end
 function N.Spot(e)
 	if e.pin then return { name = e.pin.zone, map = e.pin.map or MapByName(e.pin.zone), x = e.pin.x, y = e.pin.y } end
 	local lib = Lib()
+	-- (asked for by its number alone, from another tab: where I met it myself, if I did)
+	local met, seen = pcall(function() return lib.store == true and lib.Npc.Get(e.id, "seen") end)
+	if met and type(seen) == "table" and seen.x and seen.y then return { name = seen.zone, map = seen.map or MapByName(seen.zone), x = seen.x, y = seen.y } end
 	local ok, spawns = pcall(function() return lib.Npc.Get(e.id, "spawns") end)
 	if not ok or type(spawns) ~= "table" then return end
 	local myMap = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
@@ -345,7 +351,8 @@ function N.Spot(e)
 	if pos and pos.GetXY then px, py = pos:GetXY() end
 	local best, bestD, first, any
 	for area, spots in pairs(spawns) do
-		for _, s in ipairs(spots) do
+		for _, s in ipairs(type(spots) == "table" and spots or {}) do
+			if type(s) ~= "table" or type(s[1]) ~= "number" or type(s[2]) ~= "number" then break end
 			local at, map, x, y, door = Pinnable(area, s[1], s[2])
 			local spot = { area = at or area, map = map, x = x or s[1], y = y or s[2], door = door }
 			if map or (spot.x >= 0 and spot.y >= 0) then any = any or spot end
@@ -420,10 +427,11 @@ local function Rebuild()
 		list[i] = { e = e, score = r.score, fav = db.favs[e.id] and 1 or 0,
 			db.favs[e.id] and "|cffffd100*|r" or "|cff555555*|r", (RANK[e.rank] or "|cffffffff") .. e.name .. "|r", e.sub, e.typeText, Level(e),
 			SIDE[e.side] or e.side, e.spots > 0 and e.zoneName or ("|cff888888" .. (e.zoneName ~= "" and e.zoneName or "no known location") .. "|r"),
-			sort = { db.favs[e.id] and 1 or 0, e.nameL, e.sub, e.typeText, e.max, e.side, e.zoneName } }
+			sort = { db.favs[e.id] and 1 or 0, e.nameL, e.sub, e.typeText, e.max * 1000 + e.min, e.side, e.zoneName } } -- (level: the highest, then the lowest)
 	end
 	table.sort(list, function(a, b)
 		if sortCol then
+			if sortCol == 5 and (a.e.max > 0) ~= (b.e.max > 0) then return a.e.max > 0 end -- (no level: last, whichever way it runs)
 			local x, y = a.sort[sortCol], b.sort[sortCol]
 			if x ~= y then
 				if sortDesc then return x > y end
@@ -455,8 +463,10 @@ local function SideList(fit)
 		if count[a] ~= count[b] then return count[a] > count[b] end
 		return a < b
 	end)
+	-- (more types than fit: the wheel over the list moves it, as on the Quests tab)
+	N.sideFit, N.sideOffset = fit, math.max(0, math.min(N.sideOffset or 0, #order - fit))
 	for i = 1, math.max(fit, #typeButtons) do
-		local type = i <= fit and order[i]
+		local type = i <= fit and order[i + N.sideOffset]
 		local b = typeButtons[i]
 		if type and not b then
 			b = CreateFrame("Button", nil, side)
@@ -492,6 +502,11 @@ local function SideList(fit)
 end
 
 local vendorRows, byVendor -- DT.DB.Vendors() as last indexed, and its items by vendor name
+
+-- a tooltip left up over a row that is refilled is hidden
+local function Untip(row)
+	if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(row) then GameTooltip:Hide() end
+end
 
 local function Tooltip(self)
 	local d = self.data
@@ -540,7 +555,6 @@ local function Tooltip(self)
 	local starts, ends = #Read("questStarts"), #Read("questEnds")
 	if starts + ends > 0 then GameTooltip:AddLine(("Starts %d quest%s, ends %d."):format(starts, starts == 1 and "" or "s", ends), 0.8, 0.8, 0.8) end
 	-- what DawnTools has itself seen it sell
-	local sells = {}
 	local rows = DT.DB.Vendors()
 	if vendorRows ~= rows then -- (the table is kept until the database changes: indexed by vendor once per change, not per hover)
 		vendorRows, byVendor = rows, {}
@@ -552,20 +566,28 @@ local function Tooltip(self)
 	end
 	local ids = byVendor[e.name] or {}
 	table.sort(ids)
-	for i = 1, math.min(6, #ids) do sells[i] = (GetItemInfo and GetItemInfo(ids[i])) or ("item " .. ids[i]) end
-	if sells[1] then GameTooltip:AddLine("Seen selling: " .. table.concat(sells, ", "), 0.5, 1, 0.5, true) end
-	GameTooltip:AddLine("Click: waypoint. Shift-click: its page. Star: favourite.", 0.5, 0.8, 1)
+	local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+	if ids[1] then GameTooltip:AddLine("Seen selling:", 0.5, 1, 0.5) end
+	for i = 1, math.min(6, #ids) do
+		local ask = rows[ids[i]] and rows[ids[i]].p
+		GameTooltip:AddDoubleLine((info and info(ids[i])) or ("item " .. ids[i]), ask and DT.Money(ask) or "", 0.5, 1, 0.5, 1, 1, 1)
+	end
+	if #ids > 6 then GameTooltip:AddLine(("and %d more"):format(#ids - 6), 0.5, 1, 0.5) end
+	GameTooltip:AddLine("Click: waypoint. Alt-click: favourite. Ctrl-click: its zone in the zone list. Shift-right-click: its web page.", 0.5, 0.8, 1, true)
 	GameTooltip:Show()
 end
 
 local function MakeRow(i)
-	local row = CreateFrame("Frame", nil, panel)
+	local row = CreateFrame("Button", nil, panel) -- (a Button, for its hover highlight)
+	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	row:SetHeight(ROW_H)
 	row:SetPoint("TOPLEFT", SIDE_W + 8, -TOP_H - ROW_H - (i - 1) * ROW_H)
 	row:SetPoint("RIGHT", -12, 0)
 	local highlight = row:CreateTexture(nil, "BACKGROUND")
 	highlight:SetAllPoints()
 	highlight:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.03 or 0)
+	local glow = DT:SkinHighlight(row:CreateTexture(nil, "HIGHLIGHT"), 0.14, 0.12)
+	glow:SetAllPoints()
 	row.ncols = {}
 	for c = 1, #COLS do
 		row.ncols[c] = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -575,11 +597,18 @@ local function MakeRow(i)
 	row:EnableMouse(true)
 	row:SetScript("OnEnter", Tooltip)
 	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	row:SetScript("OnMouseUp", function(self)
+	row:SetScript("OnMouseUp", function(self, button)
 		local d = self.data
 		if not d then return end
-		if IsShiftKeyDown and IsShiftKeyDown() then
-			DT:ShowLink(d.e.name, "https://www.wowhead.com/forever/npc=" .. d.e.id)
+		if IsShiftKeyDown and IsShiftKeyDown() then -- (the right button: its web page, as for an item)
+			if button == "RightButton" then DT:ShowLink(d.e.name, "https://www.wowhead.com/forever/npc=" .. d.e.id) end
+		elseif button ~= "LeftButton" then
+			return
+		elseif IsAltKeyDown and IsAltKeyDown() then
+			N.db.favs[d.e.id] = not N.db.favs[d.e.id] or nil
+			N.Refresh()
+		elseif IsControlKeyDown and IsControlKeyDown() then
+			if d.e.zoneName ~= "" then N.PickZone(d.e.zoneName) end
 		else
 			N.Waypoint(d.e)
 		end
@@ -625,6 +654,7 @@ function N.Refresh(scrolled)
 		local d = i <= fit and list[offset + i]
 		local row = rows[i] or (d and MakeRow(i))
 		if row then
+			Untip(row)
 			row.data = d or nil
 			row:SetShown(d and true or false)
 			for c, cell in ipairs(row.ncols) do
@@ -636,10 +666,10 @@ function N.Refresh(scrolled)
 		end
 	end
 	if scrolled ~= true then SideList(math.max(1, math.floor((panel:GetHeight() - 4) / SIDE_H))) end
-	local here = GetRealZoneText and GetRealZoneText() or "?"
+	local here = GetRealZoneText and DT.SamePlace(GetRealZoneText()) or "?"
 	zoneButton.label:SetText(N.db.zoneOnly and ("Zone: here (" .. here .. ")") or N.db.zone and ("Zone: " .. N.db.zone) or "Zone: any")
 	sideButton.label:SetText(SIDES[N.db.side == "noenemy" and 2 or N.db.side == "friendly" and 3 or N.db.side == "hostile" and 4 or 1][2])
-	if missing then
+	if missing or (ready and not index[1]) then -- (or nothing to list though something is held: a few things met, noted by the Finds, are no game database)
 		countText:SetText("|cffff8080" .. DT.DB.NEEDS .. "|r")
 	elseif not ready then
 		countText:SetText(("|cff888888Reading NPCs... %d%%|r"):format(math.floor((N.progress or 0) * 100)))
@@ -669,7 +699,7 @@ local function ZoneEntries()
 		end
 	end
 	table.sort(names)
-	local here = GetRealZoneText and GetRealZoneText() or "?"
+	local here = GetRealZoneText and DT.SamePlace(GetRealZoneText()) or "?"
 	local out = { { text = "Any zone", always = true }, { value = "@here", text = "Where I am (" .. here .. ")", n = count[here] or 0, always = true } }
 	for _, name in ipairs(names) do out[#out + 1] = { value = name, text = name, n = count[name] } end
 	return out
@@ -681,6 +711,11 @@ local function Build(parent)
 	side:SetPoint("TOPLEFT", 0, -2)
 	side:SetPoint("BOTTOMLEFT", 0, 0)
 	side:SetWidth(SIDE_W)
+	side:EnableMouseWheel(true)
+	side:SetScript("OnMouseWheel", function(_, delta)
+		N.sideOffset = (N.sideOffset or 0) - delta * 3
+		SideList(N.sideFit or 1) -- (the list as it is, from another place: nothing is worked out again but its counts)
+	end)
 	local shade = side:CreateTexture(nil, "BACKGROUND")
 	shade:SetAllPoints()
 	shade:SetColorTexture(1, 1, 1, 0.04)
@@ -795,7 +830,7 @@ local function Build(parent)
 			if sortCol == c then
 				sortDesc = not sortDesc
 			else
-				sortCol, sortDesc = c, c == 1 -- (favourites first; names from A)
+				sortCol, sortDesc = c, c == 1 or c == 5 -- (favourites first; names from A; the highest level first)
 			end
 			N.Refresh()
 		end)
@@ -904,6 +939,7 @@ DT:RegisterModule("npc", {
 		N.db = mod.db
 		N.db.favs, N.db.types = N.db.favs or {}, N.db.types or {}
 		DT:On("DT_DB_UPDATE", function() stale = fromStore or missing end)
+		DT:On("ZONE_CHANGED_NEW_AREA", function() if N.db.zoneOnly then dirty = true end end) -- ("here" follows me)
 		DT:Background({ name = "NPCs list", Start = N.Start, Step = N.Step })
 	end,
 	selfTest = function(_, Try)

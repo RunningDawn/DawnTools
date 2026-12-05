@@ -8,8 +8,8 @@
 -- members of its own group stand, never an enemy. Distance is a band ("20-25 yd"), as on the Range tool.
 -- "ON YOU" is their target being me: looked at three times a second, and no proof that they attack.
 --
--- It moves as the Tracker does: hold Shift and drag; a tick box locks it against that too. Without Shift it takes no clicks at all: they go through
--- it to the world behind, so it is neither moved by accident nor in the way of targeting.
+-- It moves as every on-screen tool does (DT.Tools.Movable): hold Shift and drag; a tick box locks it against that too (locked is how
+-- it starts). Without Shift it takes no clicks at all: they go through it to the world behind, so it is neither moved by accident nor in the way of targeting.
 --
 -- ponytail: the units looked at are my target, focus, mouseover and every nameplate. No click to target
 -- (a targeting button cannot be set up in combat, when new enemies turn up). Add group mates' targets, or
@@ -33,8 +33,8 @@ local function RangeText(unit)
 	if not lib then return "", nil end
 	local ok, min, max = pcall(lib.GetRange, lib, unit)
 	min, max = ok and tonumber(Plain(min)) or nil, ok and tonumber(Plain(max)) or nil
-	if min and max then return ("%d-%d yd"):format(min, max), max end
-	if min then return ("%d+ yd"):format(min), min + 100 end
+	if min and max then return ("%.0f-%.0f yd"):format(min, max), max end -- (to the nearest: "%d" cuts a fraction)
+	if min then return ("%.0f+ yd"):format(min), min + 100 end
 	return "", nil
 end
 
@@ -173,6 +173,11 @@ function E.Apply()
 	if s.on then Draw() end
 end
 
+function E.Reset()
+	E.db.pos = nil
+	E.Apply()
+end
+
 function E.Set(key, on)
 	E.db.settings[key] = on and true or false
 	E.Apply()
@@ -184,8 +189,6 @@ local function MakeFrame()
 	frame = CreateFrame("Frame", "DawnToolsEnemies", UIParent)
 	frame:SetSize(WIDTH, 24)
 	frame:SetFrameStrata("MEDIUM")
-	frame:SetClampedToScreen(true)
-	frame:SetMovable(true)
 	frame.box = frame:CreateTexture(nil, "BACKGROUND")
 	frame.box:SetAllPoints()
 	frame.box:SetColorTexture(0, 0, 0, 0.35)
@@ -194,27 +197,13 @@ local function MakeFrame()
 	-- It feels the mouse over it (for the tooltip) but takes clicks only while Shift is held (for the drag):
 	-- without Shift a click goes straight through it to the world behind. (Passing clicks on while also
 	-- taking them, as tried first, left the game dragging the camera instead of the list.)
-	frame:EnableMouse(true)
-	frame:RegisterForDrag("LeftButton")
-	local function Clicks(on)
-		on = on and not E.db.settings.locked -- (locked: never, Shift or no Shift)
-		if frame.SetMouseClickEnabled then frame:SetMouseClickEnabled(on and true or false) end -- (a client without it: clicks always taken, as the Tracker)
-	end
-	E.Clicks = function() Clicks(IsShiftKeyDown and IsShiftKeyDown() or false) end
-	local function Drop()
-		if not frame.moving then return end
-		frame.moving = nil
-		frame:StopMovingOrSizing()
-		local cx, cy = frame:GetCenter()
-		if cx and cy then E.db.pos = { "CENTER", "BOTTOMLEFT", cx, cy } end
-	end
-	Clicks(IsShiftKeyDown and IsShiftKeyDown() or false)
-	DT:On("MODIFIER_STATE_CHANGED", function(key, down)
-		if key ~= "LSHIFT" and key ~= "RSHIFT" then return end
-		local held = down == 1 or (IsShiftKeyDown and IsShiftKeyDown()) or false
-		if not held then Drop() end -- (Shift let go in mid-drag: it is put down where it is)
-		Clicks(held)
-	end)
+	DT.Tools.Movable(frame, { settings = function() return E.db.settings end, title = "Enemies",
+		lines = { "Enemy players in sight. ON YOU: their target is you. \"target hidden\": the game would not say who their target is." },
+		save = function(f)
+			local cx, cy = f:GetCenter()
+			if cx and cy then E.db.pos = { "CENTER", "BOTTOMLEFT", cx, cy } end
+		end })
+	E.Clicks = function() DT.Tools.Sync(frame) end
 	frame.lines = {}
 	for i = 1, MAX_LINES do
 		local line = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -224,26 +213,6 @@ local function MakeFrame()
 		line:SetWordWrap(false)
 		frame.lines[i] = line
 	end
-	frame:SetScript("OnDragStart", function(self)
-		-- (Shift, as on the Tracker: a plain drag across it moves nothing; locked, nothing does)
-		if IsShiftKeyDown and IsShiftKeyDown() and not E.db.settings.locked then
-			GameTooltip:Hide()
-			self.moving = true
-			self:StartMoving()
-		end
-	end)
-	frame:SetScript("OnDragStop", Drop)
-	frame:SetScript("OnEnter", function(self)
-		if not E.db.settings.tips then return end
-		if IsShiftKeyDown and IsShiftKeyDown() then return end -- (about to be dragged: the tooltip would be in the way)
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		GameTooltip:AddLine("Enemies")
-		GameTooltip:AddLine("Enemy players in sight. ON YOU: their target is you. \"target hidden\": the game would not say who their target is.", 1, 1, 1, true)
-		GameTooltip:AddLine(E.db.settings.locked and "Locked in place (unlock it on the Tools tab to move it)." or "Hold Shift and drag to move.", 0.5, 0.8, 1)
-		GameTooltip:AddLine("This tooltip can be switched off on the Tools tab.", 0.6, 0.6, 0.6)
-		GameTooltip:Show()
-	end)
-	frame:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	E.frame = frame
 	-- three looks a second, and only while the list is switched on
 	E.driver = CreateFrame("Frame", nil, UIParent)
@@ -282,7 +251,7 @@ local function Build(panel)
 	Line("GameFontNormal", "Enemies", 20)
 	Line("GameFontHighlightSmall", "A list on screen of the enemy players in sight: level, class, roughly how far, and |cffff3030ON YOU|r when "
 		.. "one has you as their target. Sorted: on you first, then the nearest. One who leaves your sight stays listed for 10 seconds.\n"
-		.. "Hold Shift and drag the list to move it.", 52)
+		.. "To move it, untick Locked, then hold Shift and drag. Without Shift your clicks go through it to the world.", 52)
 	Line("GameFontDisableSmall", "Only who the game shows you: enemy nameplates must be on (or you target them). Nobody behind you, out of "
 		.. "nameplate range or in stealth. No arrow: the game does not tell addons where an enemy stands. This server hides the combat log, "
 		.. "so that is all there is to go by.", 46)
@@ -298,9 +267,16 @@ local function Build(panel)
 		y = y - 24
 	end
 	Box("on", "Show the list of enemies")
-	Box("locked", "Locked in place (Shift-drag moves it only while this is unticked)")
+	Box("locked", "Locked (untick it to move the list: hold Shift and drag)")
 	Box("tips", "Show the tooltip when hovering the list (what it shows, how to move it)")
 	Box("sound", "A sound for a new enemy, and a louder one when somebody turns on you")
+	y = y - 4
+	local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+	reset:SetSize(130, 20)
+	reset:SetPoint("TOPLEFT", 8, y)
+	reset:SetText("Reset position")
+	reset:SetScript("OnClick", E.Reset)
+	E.reset = reset
 end
 
 DT:RegisterModule("enemies", {
@@ -308,7 +284,7 @@ DT:RegisterModule("enemies", {
 	profile = { "pos" }, -- (what of its saved table is how it is set up: goes with a profile)
 	title = "Enemies",
 	version = 1,
-	defaults = { on = false, locked = false, tips = true, sound = true },
+	defaults = { on = false, locked = true, tips = true, sound = true },
 	onEnable = function(mod)
 		E.db = mod.db
 		E.db.lockedOnce = nil -- (a leftover of its first day)
@@ -316,10 +292,7 @@ DT:RegisterModule("enemies", {
 		MakeFrame()
 		DT:RegisterTool({ id = "enemies", title = "Enemies", order = 35, create = Build, onShow = E.Refresh,
 			active = function() return E.db.settings.on end })
-		if not SLASH_DAWNTOOLS_ENEMIES1 then
-			SlashCmdList.DAWNTOOLS_ENEMIES = function() DT.Tools.Open("enemies") end
-			SLASH_DAWNTOOLS_ENEMIES1 = "/dtenemies"
-		end
+		DT.Tools.Slash("ENEMIES", "/dtenemies", "enemies")
 		E.Apply()
 	end,
 	selfTest = function(_, Try)

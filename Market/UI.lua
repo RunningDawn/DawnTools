@@ -20,6 +20,7 @@ local COLS = {
 	{ key = "p", title = "Last price", width = 98, right = true }, -- (money columns: room for 99g 99s 99c with coin pictures)
 	{ key = "t", title = "Age", width = 56, right = true },
 	{ key = "q", title = "Qty", width = 44, right = true },
+	{ key = "u", title = "Stock", width = 48, right = true }, -- (units up at my last look; "-" where none of mine is held)
 	-- (what I hold of it, as the Inventory tab counts: this character's bags / its bank / my other characters)
 	{ key = "have", title = "Bag/Bank/Alt", width = 78, right = true },
 	{ key = "med", title = "7d median", width = 98, right = true },
@@ -131,6 +132,7 @@ local SORT = {
 	p = function(_, item) return item.p end,
 	t = function(_, item) return item.t end,
 	q = function(_, item) return item.q or 0 end,
+	u = function(_, item) return item.u or -1 end,
 	med = function(_, item, now) return L.Median(item, 7, now) or 0 end,
 	trend = function(_, item, now) return L.Trend(item, now) or 0 end,
 	vendor = Vendor,
@@ -163,7 +165,7 @@ local function ItemText(id, item)
 	local name, _, quality, _, _, _, _, _, _, icon = C_Item.GetItemInfo(id)
 	if name and not item.n then M:Resolve(id) end
 	local color = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality] and ITEM_QUALITY_COLORS[quality].hex or "|cffffffff"
-	return (M.db.favs[id] and "|cffffd100*|r " or "") .. (icon and ("|T%s:14|t "):format(icon) or "")
+	return (icon and ("|T%s:14|t "):format(icon) or "") .. DT.Favs.Star(id) -- (the star after the picture, as on every tab)
 		.. color .. (name or item.n or ("item " .. id)) .. "|r"
 end
 
@@ -467,11 +469,12 @@ local function DrawDetail(now)
 		ItemText(id, item),
 		("Last %s, %s%s, seen by %s"):format(DT.Money(item.p), AgeText(now - item.t),
 			item.q > 0 and (", %d listed"):format(item.q) or "", item.o ~= "" and item.o or "the guild"),
+		item.u and ("Stock: %d up at the last scan, %s"):format(item.u, L.Ago(now - item.t)) or "Stock: -",
 		("7-day median %s    %d-day low %s, high %s"):format(median and DT.Money(median) or "-", DAYS,
 			low and DT.Money(low) or "-", high and DT.Money(high) or "-"),
 		("%d observations on %d days"):format(total, #history) .. (VendorText(id) and ("    |cffffd100" .. VendorText(id) .. "|r") or ""),
 	}
-	for i = #history, math.max(1, #history - 3), -1 do
+	for i = #history, math.max(1, #history - 2), -1 do
 		local h = history[i]
 		lines[#lines + 1] = ("|cff888888%s|r   min %s   median %s   |cff888888(%d)|r"):format(
 			date("%d %b", h.day * L.DAY + 43200), DT.Money(h.min), DT.Money(h.median), h.n)
@@ -518,6 +521,7 @@ end
 
 local function Row(i)
 	local row = CreateFrame("Button", nil, area)
+	row:RegisterForClicks("LeftButtonUp", "RightButtonUp") -- (the right one: Shift-right-click, the item's web page)
 	row:SetHeight(ROW_H)
 	row:SetPoint("TOPLEFT", 0, -ROW_H - (i - 1) * ROW_H)
 	row:SetPoint("RIGHT", -10, 0)
@@ -537,6 +541,7 @@ local function Row(i)
 	row:SetScript("OnClick", function(self, button)
 		-- (Ctrl: tried on in the dressing room; Shift: linked in chat; Alt: a favourite. As on the other tabs)
 		if self.id and DT:ItemClick(self.id, M.items[self.id] and M.items[self.id].n, button) then return end
+		if button == "RightButton" then return end
 		V.selected = V.selected ~= self.id and self.id or nil
 		V:Refresh(true)
 	end)
@@ -544,15 +549,16 @@ local function Row(i)
 		if not self.id then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		GameTooltip:SetHyperlink("item:" .. self.id)
-		-- (the item tooltip's own Vendor line says it, when on)
-		if not M.db.settings.tooltip and VendorText(self.id) then GameTooltip:AddLine(VendorText(self.id), 1, 0.82, 0, true) end
+		-- (the item tooltip's own Vendor line says it, when that is on)
+		if not M.db.settings.vendorTip and VendorText(self.id) then GameTooltip:AddLine(VendorText(self.id), 1, 0.82, 0, true) end
 		local total, who = Held(self.id)
 		if total > 0 then
 			GameTooltip:AddLine("You have " .. total .. ":", 0.25, 1, 0.25)
 			for _, line in ipairs(who) do GameTooltip:AddLine(line, 1, 1, 1) end
 		end
-		GameTooltip:Show()
-		DT:CompareTip(self) -- (Shift held: beside it, what I wear in that slot)
+		local item = M.items[self.id]
+		if item and item.u then GameTooltip:AddLine(("%d up at the last scan, %s"):format(item.u, L.Ago(DT.Now() - item.t)), 1, 1, 1) end
+		DT:ItemTipEnd(self, self.id, "Click: its price history.")
 	end)
 	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	return row
@@ -612,6 +618,7 @@ function V:Refresh(same)
 	for i, row in ipairs(rows) do
 		local id = i <= V.rows and list[i + offset] or nil
 		local item = id and M.items[id]
+		if row.id ~= id and GameTooltip.IsOwned and GameTooltip:IsOwned(row) then GameTooltip:Hide() end -- (it spoke of the item that was here)
 		row.id = id
 		row:SetShown(item ~= nil)
 		if item then
@@ -626,6 +633,7 @@ function V:Refresh(same)
 			cells.p:SetText(DT.Money(item.p))
 			cells.t:SetText(AgeText(now - item.t))
 			cells.q:SetText(item.q > 0 and tostring(item.q) or "")
+			cells.u:SetText(item.u and tostring(item.u) or "|cff555555-|r")
 			local have = Held(id)
 			if have > 0 then
 				local bags, bank = DawnInventory.API.Count(id)
@@ -1001,14 +1009,15 @@ local function Build(parent)
 		end)
 		return b
 	end
-	detail.fav = DetailButton("Favourite", 0, function(id) M.db.favs[id] = not M.db.favs[id] or nil end)
+	-- (through the one list of favourites: said in chat, and the other tabs' stars follow)
+	detail.fav = DetailButton("Favourite", 0, function(id) DT.Favs.Toggle(id, M.items[id] and M.items[id].n) end)
 	detail.ah = DetailButton("Check price at AH", -26, CheckPrice)
 	detail.link = DetailButton("Link", -52, function(id) DT:ShowLink(M.items[id] and M.items[id].n or ("item " .. id), DT:ItemLink(id)) end)
 
 	Layout()
 	panel:SetScript("OnSizeChanged", function()
 		Layout()
-		V:Refresh()
+		V:Refresh(true) -- (the rows there are, laid out anew: nothing is filtered or sorted again)
 	end)
 	local nextUpdate = 0
 	DT.OnUpdate(panel, "tab: Market", function()
@@ -1146,7 +1155,7 @@ DT:RegisterModule("market", {
 	},
 	settings = {
 		{ key = "name", label = "Show my name as the observer" },
-		{ key = "auctionator", label = "Use Auctionator's price history (for me only)" },
+		{ key = "auctionator", label = "Take the latest price Auctionator holds for items already listed here (for me only: never passed on)" },
 		{ key = "tooltip", label = "Market: the auction price (DT: Auction)", tooltip = true },
 		{ key = "vendorTip", label = "Vendor: what one pays for it, and what one sells it for (DT: Vendor)", tooltip = true },
 		{ key = "craftTip", label = "Professions: the recipes it goes into (Shift: their names), and the skill it is made at", tooltip = true },

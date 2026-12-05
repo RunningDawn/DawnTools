@@ -21,7 +21,7 @@
 -- place of a table whose rows the store does not hold.
 -- Sources and licences (both GPL-3.0-or-later): THIRD_PARTY_LICENSES.txt.
 -- ponytail: a recipe a later version of the source no longer has stays in the store (rows are never taken
--- out); a source that drops recipes wants a row that says "gone".
+-- out). One the game does not have at all is left out of what is built here by hand: S.GONE.
 
 local ADDON, DT = ...
 local DB, L = DT.DB, DT.DBLogic
@@ -181,6 +181,10 @@ function S.Rebuild()
 				end
 			end
 		end
+	end
+	-- (S.GONE, before the skill bands are worked out of the recipes: none is taken from one of them)
+	for id in pairs(S.GONE) do
+		if recipes[id] then recipes[id], n.recipe = nil, n.recipe - 1 end
 	end
 	S.counts = n
 	if n.recipe > 0 then

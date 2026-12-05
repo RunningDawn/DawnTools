@@ -1036,7 +1036,8 @@ DT:On("CHAT_MSG_ADDON", function(prefix, text, _, sender)
 		-- (one of mine come back to me; or another's come in, who is told which way of writing my name arrived.
 		-- The sender as the game names it is an address that works.)
 		probes[probe] = true
-		if type(sender) == "string" and ChatThrottleLib then ChatThrottleLib:SendAddonMessage("BULK", PREFIX, "probeack;" .. probe, "WHISPER", sender) end
+		-- (answered only by who shares, and not in a fight: a whisper from anybody else makes nothing go out)
+		if type(sender) == "string" and ChatThrottleLib and DT:Shares() and not DT.Comms:Why() then ChatThrottleLib:SendAddonMessage("BULK", PREFIX, "probeack;" .. probe, "WHISPER", sender) end
 		return
 	end
 	local of = tonumber(text:match("^%d+/(%d+);"))

@@ -156,7 +156,7 @@ end
 
 function L.Counted(v)
 	local n, list = (v or ""):match("^(%d+);(.*)$")
-	n = tonumber(n) or 0
+	n = math.min(tonumber(n) or 0, 1e7) -- (a count from another machine: none believed beyond what can be)
 	local items = {}
 	for id, k in (list or ""):gmatch("(%d+):(%d+)") do items[tonumber(id)] = math.min(tonumber(k), n) end
 	return n, items

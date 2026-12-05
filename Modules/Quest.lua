@@ -8,7 +8,7 @@ local _, DT = ...
 local Q = {}
 DT.Quest = Q
 
--- db: types = { [type] = true } (ticked), min, max (quest level), hideDone, mine, obtainable, notLog, nested, sub = { Dungeon = name, Raid = name } (one instance of a ticked type), zoneOnly (the zone I am in), zone (one by name)
+-- db: favs = { [quest] = true }, types = { [type] = true } (ticked; "Favourites" lists the favs), min, max (quest level), hideDone, mine, obtainable, notLog, nested, sub = { Dungeon = name, Raid = name } (one instance of a ticked type), zoneOnly (the zone I am in), zone (one by name)
 
 Q.BATCH = 200 -- quests read per frame where the client has no clock to time the reading by
 local FIELDS = { "name", "requiredLevel", "questLevel", "requiredRaces", "requiredClasses", "zoneOrSort", "preQuestGroup", "preQuestSingle",
@@ -359,7 +359,7 @@ function Q.Mark(e)
 	Q.db.turned = Q.db.turned or {}
 	Q.db.turned[guid] = Q.db.turned[guid] or {}
 	local mine = Q.db.turned[guid]
-	if Me().done(e.id) and not mine[e.id] then
+	if Me().done(e.id) then -- (marked by hand or not: the game's word stands, and nothing changes)
 		DT:Print("%s: the game itself says it is done.", e.name)
 		return nil
 	end
@@ -370,6 +370,10 @@ function Q.Mark(e)
 	return mine[e.id] or false
 end
 
+function Q.IsFav(e)
+	return Q.db and Q.db.favs and Q.db.favs[e.id] and true or false
+end
+
 local function QuestName(id)
 	return byId[id] and byId[id].name or ("quest " .. id)
 end
@@ -377,7 +381,7 @@ end
 -- Where a quest stands for this character: a word for the kind, and what to say.
 --   done / log (I have it) / open (I can take it now) / later (not yet: says what is in the way) /
 --   never (not for this character: other side or class, or shut by another quest)
-function Q.Status(e)
+function Q.Status(e, depth) -- (depth: how far down "during" parents this goes; a ring in the data ends it)
 	local m = Me()
 	-- Done: the game says so, or (a quest that can be done again, which the game may not keep among the done)
 	-- I handed it in while this addon was looking (db.turned). One that can be repeated counts as done once it
@@ -435,9 +439,9 @@ function Q.Status(e)
 		if not any then return "later", "after: " .. QuestName(e.preAny[1]) end
 	end
 	-- (say where that one is given and what stands before it: the two often share a name)
-	if e.parent and e.parent > 0 and byId[e.parent] and not m.on(e.parent) then
+	if e.parent and e.parent > 0 and byId[e.parent] and not m.on(e.parent) and (depth or 0) < 10 then
 		local p = byId[e.parent]
-		local status, why = Q.Status(p)
+		local status, why = Q.Status(p, (depth or 0) + 1)
 		local o = Q.Origin(p)
 		local from = o and o.kind == "npc" and o.name and (" from " .. o.name) or ""
 		return "later", ("during: %s%s%s"):format(p.name, from, status == "later" and (" (" .. why .. ")") or "")
@@ -475,6 +479,7 @@ function Q.Find(text, f)
 	local words = {}
 	for word in text:lower():gmatch("%S+") do words[#words + 1] = word end
 	local here = f.zoneOnly and GetRealZoneText and GetRealZoneText() or nil
+	if here == "" then here = nil end -- (a loading screen: no zone, not every quest that has none)
 	local pool, state = {}, {}
 	-- (the switches on what I have done and may do: every quest listed passes them, pulled in or not)
 	local function Take(e)
@@ -490,7 +495,7 @@ function Q.Find(text, f)
 	for _, e in ipairs(index) do
 		local ok = (not f.min or e.level >= f.min) and (not f.max or (e.level <= f.max and e.level > 0)) and (not here or e.zoneName == here or e.instance == here)
 			and (not f.zone or e.zoneName == f.zone or e.instance == f.zone)
-		for type in pairs(f.types or {}) do ok = ok and e.types[type] end
+		for type in pairs(f.types or {}) do ok = ok and (type == "Favourites" and f.favs and f.favs[e.id] or e.types[type]) end
 		for type, name in pairs(f.sub or {}) do
 			if f.types and f.types[type] then ok = ok and (e.instance or e.zoneName) == name end
 		end
@@ -815,6 +820,7 @@ local function DrawChain()
 	chainOffset = math.max(0, math.min(chainOffset, #chainLines - CROWS))
 	for i = 1, CROWS do
 		local d, row = chainLines[i + chainOffset], chain.rows[i]
+		if row.data ~= d and GameTooltip.IsOwned and GameTooltip:IsOwned(row) then GameTooltip:Hide() end
 		row.data = d
 		row:SetShown(d ~= nil)
 		if d then
@@ -822,7 +828,7 @@ local function DrawChain()
 			local origin = Q.Origin(d.e)
 			local giver = origin and origin.text
 			row.text:SetText(("    "):rep(d.depth) .. (d.depth > 0 and "|cff666666> |r" or "") .. STATUS_COLOR[status]
-				.. ("[%d] %s"):format(d.e.level, d.e.name) .. "|r" .. (d.again and " |cff666666(above)|r" or "")
+				.. (d.e.level > 0 and ("[%d] "):format(d.e.level) or "") .. d.e.name .. "|r" .. (d.again and " |cff666666(above)|r" or "")
 				.. ((giver and not d.again) and ("  |cff6699cc" .. giver .. "|r") or ""))
 			row.here:SetShown(d.e == chainOf)
 		end
@@ -854,16 +860,13 @@ local function ItemRow(i)
 	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	row:SetScript("OnClick", function(self, button)
 		local item = self.item
-		if item then DT:LinkClick(button, DT:GameItemLink(item.id, item.name), item.name, DT:ItemLink(item.id), item.id) end
+		if item then DT:ItemClick(item.id, item.name, button) end
 	end)
 	row:SetScript("OnEnter", function(self)
 		if not self.item then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		GameTooltip:SetHyperlink("item:" .. self.item.id)
-		GameTooltip:AddLine("Shift-click: link in chat. Shift-right-click: its web page. Hold Shift: compare.", 0.5, 0.8, 1)
-		DT.Favs.Hint(GameTooltip, self.item.id)
-		GameTooltip:Show()
-		DT:CompareTip(self)
+		DT:ItemTipEnd(self, self.item.id, nil)
 	end)
 	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	chain.items[i] = row
@@ -891,6 +894,7 @@ function Q.ShowRewards(e)
 		local item, row = i <= shown and r.items[i] or nil, chain.items[i]
 		if item and not row then row = ItemRow(i) end
 		if row then
+			if row.item ~= item and GameTooltip.IsOwned and GameTooltip:IsOwned(row) then GameTooltip:Hide() end
 			row.item = item
 			row:SetShown(item ~= nil)
 			if item then
@@ -974,8 +978,17 @@ function Q.ShowChain(e)
 			row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 			row:SetScript("OnClick", function(self, button)
 				if not self.data then return end
+				if IsAltKeyDown and IsAltKeyDown() then
+					Q.Fav(self.data.e)
+					return DrawChain()
+				end
 				-- (as in the list: Shift-click its link into the chat, Shift-right-click its page)
-				if DT:LinkClick(button, Q.GameLink(self.data.e), self.data.e.name, Q.Link(self.data.e)) or button == "RightButton" then return end
+				if DT:LinkClick(button, Q.GameLink(self.data.e), self.data.e.name, Q.Link(self.data.e)) then return end
+				-- (a right-click, as its tooltip says and as in the list: marked done, or no longer)
+				if button == "RightButton" then
+					Q.Mark(self.data.e)
+					return DrawChain()
+				end
 				Q.Waypoint(self.data.e)
 				Q.ShowRewards(self.data.e) -- (and what that step gives)
 			end)
@@ -996,11 +1009,12 @@ function Q.ShowChain(e)
 	for i, d in ipairs(chainLines) do -- (opens with the quest asked about in view)
 		if d.e == e and not d.again then chainOffset = i - 5 end
 	end
-	local done = 0
+	local done, steps = 0, 0
 	for _, d in ipairs(chainLines) do
+		if not d.again then steps = steps + 1 end
 		if not d.again and Q.Status(d.e) == "done" then done = done + 1 end
 	end
-	chain.title:SetText(#chainLines > 1 and ("Chain of: %s"):format(e.name) or e.name)
+	chain.title:SetText(#chainLines > 1 and ("Chain of: %s  |cff888888(%d of %d done)|r"):format(e.name, done, steps) or e.name)
 	Q.ShowRewards(e)
 	chain:Show()
 	-- (in front of the main window: the click that asked for it just brought that one to the front)
@@ -1012,7 +1026,7 @@ end
 -- where to read up on a quest
 -- the game's own link of a quest, for the chat
 function Q.GameLink(e)
-	return ("|cffffff00|Hquest:%d:%d|h[%s]|h|r"):format(e.id, e.level or 0, e.name)
+	return ("|cffffff00|Hquest:%d:%d|h[%s]|h|r"):format(e.id, math.max(0, e.level or 0), e.name)
 end
 
 function Q.Link(e)
@@ -1052,7 +1066,11 @@ function Q.Tooltip(owner, e)
 	local status, why = Q.Status(e)
 	GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
 	GameTooltip:AddLine(e.name)
-	GameTooltip:AddLine(("Level %d%s"):format(e.level, e.min > 0 and (", from level " .. e.min) or ""), 1, 1, 1)
+	if e.level > 0 then
+		GameTooltip:AddLine(("Level %d%s"):format(e.level, e.min > 0 and (", from level " .. e.min) or ""), 1, 1, 1)
+	elseif e.min > 0 then
+		GameTooltip:AddLine("From level " .. e.min, 1, 1, 1)
+	end
 	if e.instance then GameTooltip:AddLine(e.instance .. (e.zoneName ~= "" and e.zoneName ~= e.instance and ("  (given in " .. e.zoneName .. ")") or ""), 0.6, 0.8, 1)
 	elseif e.zoneName ~= "" then GameTooltip:AddLine(e.zoneName, 0.6, 0.8, 1) end
 	local asked = Q.Asks(e)
@@ -1067,7 +1085,19 @@ function Q.Tooltip(owner, e)
 		for i = 1, math.min(4, #opens) do names[i] = opens[i].name end
 		GameTooltip:AddLine("Opens: " .. table.concat(names, ", ") .. (#opens > 4 and (" and %d more"):format(#opens - 4) or ""), 0.8, 0.8, 0.8, true)
 	end
+	-- what it gives, without opening the chain: experience and money, then the items, where known
+	local r = Q.Rewards(e)
+	local gives, xp = {}, r.xpNow or (r.xp and r.xp > 0 and r.xp)
+	if xp then gives[#gives + 1] = xp .. " XP" end
+	if r.money and r.money > 0 then gives[#gives + 1] = DT.Money(r.money) end
+	if gives[1] then GameTooltip:AddLine("Gives: " .. table.concat(gives, "   "), 0.8, 1, 0.8, true) end
+	if r.items[1] then
+		local names = {}
+		for i = 1, math.min(3, #r.items) do names[i] = r.items[i].name end
+		GameTooltip:AddLine("Items: " .. table.concat(names, ", ") .. (#r.items > 3 and (" and %d more"):format(#r.items - 3) or ""), 0.8, 1, 0.8, true)
+	end
 	GameTooltip:AddLine("Click: its chain and rewards. Shift-click: link in chat. Shift-right-click: its web page.", 0.5, 0.8, 1)
+	GameTooltip:AddLine("Ctrl-click: a waypoint to who gives it. " .. (Q.IsFav(e) and "Alt-click: no longer a favourite." or "Alt-click: a favourite."), 0.5, 0.8, 1, true)
 	GameTooltip:AddLine("Right-click: mark it done, or not done, by hand (for one the game does not remember).", 0.5, 0.8, 1, true)
 	GameTooltip:Show()
 end
@@ -1083,6 +1113,16 @@ local panel, side, search, countText, bar, minBox, maxBox, zoneButton
 local rows, heads, typeButtons, ticks, list, offset = {}, {}, {}, {}, {}, 0
 local sortCol, sortDesc -- nil: best match first
 local dirty, searchAt = true, nil
+local sideOffset, sideEntries, sideFit = 0, {}, 1 -- (the types on the left scroll by themselves)
+
+-- Alt-click on a quest: a favourite, or no longer one (db.favs); the "Favourites" entry on the left lists them.
+function Q.Fav(e)
+	if not Q.db then return end
+	Q.db.favs = Q.db.favs or {}
+	Q.db.favs[e.id] = not Q.db.favs[e.id] or nil
+	DT:Print(Q.db.favs[e.id] and "%s: a favourite now (the Favourites entry on the left lists them)." or "%s: no longer a favourite.", e.name)
+	Q.Refresh()
+end
 
 -- A quest's level in the colour the game gives its difficulty: red (far above me), orange, yellow (about my
 -- level), green, grey (gives nothing any more).
@@ -1168,7 +1208,13 @@ function Q.Nested(found)
 	for _, r in ipairs(found) do
 		rowsOf[r.e] = { e = r.e, score = 0, depth = 0, status = r.status, why = r.why, sort = { r.e.nameL, r.e.level, "", "", 0 } }
 	end
-	return Nest(rowsOf)
+	-- (in their own order, by level and name: not as the Quests tab happens to be sorted)
+	local col, desc = sortCol, sortDesc
+	sortCol, sortDesc = nil, nil
+	local ok, out, colors = pcall(Nest, rowsOf)
+	sortCol, sortDesc = col, desc
+	if not ok then error(out, 0) end
+	return out, colors
 end
 Q.STATUS_COLOR = STATUS_COLOR
 
@@ -1178,7 +1224,7 @@ local function Rebuild()
 	list = {}
 	for i, r in ipairs(found) do
 		local e = r.e
-		list[i] = { e = e, score = r.score, depth = 0, name = STATUS_COLOR[r.status] .. e.name .. "|r",
+		list[i] = { e = e, score = r.score, depth = 0, name = (Q.IsFav(e) and "|cffffd100*|r " or "") .. STATUS_COLOR[r.status] .. e.name .. "|r",
 			"", LevelText(e.level, mine), e.typeText, e.instance or e.zoneName, STATUS_COLOR[r.status] .. r.why .. "|r",
 			sort = { e.nameL, e.level, e.typeText, e.instance or e.zoneName, STATUS_RANK[r.status] } }
 		rowsOf[e] = list[i]
@@ -1215,29 +1261,11 @@ local function Instances(type)
 end
 
 -- The types on the left are those the quests now listed have, the commonest first; ticked ones stay on top.
-local function SideList(fit)
-	local count, order = {}, {}
-	for _, row in ipairs(list) do
-		for type in pairs(row.e.types) do count[type] = (count[type] or 0) + 1 end
-	end
-	for type in pairs(Q.db.types) do count[type] = count[type] or 0 end
-	for type in pairs(count) do order[#order + 1] = type end
-	table.sort(order, function(a, b)
-		local ta, tb = Q.db.types[a] and 1 or 0, Q.db.types[b] and 1 or 0
-		if ta ~= tb then return ta > tb end
-		if count[a] ~= count[b] then return count[a] > count[b] end
-		return a < b
-	end)
-	local entries = {} -- a type, or (under a ticked Dungeon or Raid) one of its instances
-	Q.db.sub = Q.db.sub or {}
-	for _, type in ipairs(order) do
-		entries[#entries + 1] = { type = type }
-		if SUBS[type] and Q.db.types[type] then
-			for _, d in ipairs(Instances(type)) do entries[#entries + 1] = { sub = d } end
-		end
-	end
+local function DrawSide()
+	local fit, entries = sideFit, sideEntries
+	sideOffset = math.max(0, math.min(sideOffset, #entries - fit))
 	for i = 1, math.max(fit, #typeButtons) do
-		local entry = i <= fit and entries[i]
+		local entry = i <= fit and entries[i + sideOffset]
 		local type = entry and entry.type
 		local b = typeButtons[i]
 		if entry and not b then
@@ -1275,7 +1303,7 @@ local function SideList(fit)
 			b.qtype, b.sub = type or nil, entry and entry.sub or nil
 			b:SetShown(entry and true or false)
 			if type then
-				b.label:SetText(("%s%s|r |cff888888%d|r"):format(Q.db.types[type] and "|cffffd100" or "|cffffffff", type, count[type]))
+				b.label:SetText(("%s%s|r |cff888888%d|r"):format(Q.db.types[type] and "|cffffd100" or "|cffffffff", type, entry.n))
 				b.sel:SetShown(Q.db.types[type] and true or false)
 			elseif entry then
 				local d = entry.sub
@@ -1286,6 +1314,33 @@ local function SideList(fit)
 			end
 		end
 	end
+end
+
+local function SideList(fit)
+	local count, order = { Favourites = 0 }, {}
+	for _, row in ipairs(list) do
+		for type in pairs(row.e.types) do count[type] = (count[type] or 0) + 1 end
+		if Q.IsFav(row.e) then count.Favourites = count.Favourites + 1 end
+	end
+	for type in pairs(Q.db.types) do count[type] = count[type] or 0 end
+	for type in pairs(count) do order[#order + 1] = type end
+	table.sort(order, function(a, b)
+		local ta, tb = Q.db.types[a] and 1 or 0, Q.db.types[b] and 1 or 0
+		if ta ~= tb then return ta > tb end
+		if (a == "Favourites") ~= (b == "Favourites") then return a == "Favourites" end
+		if count[a] ~= count[b] then return count[a] > count[b] end
+		return a < b
+	end)
+	local entries = {} -- a type, or (under a ticked Dungeon or Raid) one of its instances
+	Q.db.sub = Q.db.sub or {}
+	for _, type in ipairs(order) do
+		entries[#entries + 1] = { type = type, n = count[type] }
+		if SUBS[type] and Q.db.types[type] then
+			for _, d in ipairs(Instances(type)) do entries[#entries + 1] = { sub = d } end
+		end
+	end
+	sideEntries, sideFit = entries, fit
+	DrawSide()
 end
 
 local function MakeRow(i)
@@ -1310,6 +1365,8 @@ local function MakeRow(i)
 	row:SetScript("OnMouseUp", function(self, button)
 		local d = self.data
 		if not d then return end
+		if IsAltKeyDown and IsAltKeyDown() then return Q.Fav(d.e) end
+		if IsControlKeyDown and IsControlKeyDown() then return Q.Waypoint(d.e) end
 		if DT:LinkClick(button, Q.GameLink(d.e), d.e.name, Q.Link(d.e)) then return end
 		-- (a plain right-click: marked as done by hand, or not done after all)
 		if button == "RightButton" then return Q.Mark(d.e) end
@@ -1346,6 +1403,7 @@ function Q.Refresh(scrolled)
 		local d = i <= fit and list[offset + i]
 		local row = rows[i] or (d and MakeRow(i))
 		if row then
+			if row.data ~= (d or nil) and GameTooltip.IsOwned and GameTooltip:IsOwned(row) then GameTooltip:Hide() end
 			row.data = d or nil
 			row:SetShown(d and true or false)
 			for c, cell in ipairs(row.qcols) do
@@ -1361,7 +1419,7 @@ function Q.Refresh(scrolled)
 	for key, box in pairs(ticks) do box:SetChecked(Q.db[key] and true or false) end
 	local here = GetRealZoneText and GetRealZoneText() or "?"
 	zoneButton.label:SetText(Q.db.zoneOnly and ("Zone: here (" .. here .. ")") or Q.db.zone and ("Zone: " .. Q.db.zone) or "Zone: any")
-	if missing then
+	if missing or (ready and not index[1]) then -- (or nothing to list though something is held: a few things met, noted by the Finds, are no game database)
 		countText:SetText("|cffff8080" .. DT.DB.NEEDS .. "|r")
 	elseif not ready then
 		countText:SetText(("|cff888888Reading quests... %d%%|r"):format(math.floor((Q.progress or 0) * 100)))
@@ -1412,6 +1470,11 @@ local function Build(parent)
 	local shade = side:CreateTexture(nil, "BACKGROUND")
 	shade:SetAllPoints()
 	shade:SetColorTexture(1, 1, 1, 0.04)
+	side:EnableMouseWheel(true) -- (the types on the left scroll by themselves; over the table, the table)
+	side:SetScript("OnMouseWheel", function(_, delta)
+		sideOffset = sideOffset - delta * 3
+		DrawSide()
+	end)
 
 	search = CreateFrame("EditBox", nil, panel, "SearchBoxTemplate")
 	search:SetSize(220, 20)
@@ -1448,6 +1511,7 @@ local function Build(parent)
 		box:SetText(Q.db[key] and tostring(Q.db[key]) or "")
 		box:SetScript("OnTextChanged", function(self)
 			Q.db[key] = tonumber(self:GetText())
+			if Q.db[key] == 0 then Q.db[key] = nil end -- (no level 0: an empty box)
 			offset, dirty = 0, true
 		end)
 		box:SetScript("OnEnterPressed", box.ClearFocus)
@@ -1479,7 +1543,7 @@ local function Build(parent)
 	end
 	local last = Tick("nested", "Nested", "Each quest stands under the one that opens it. A step that is not listed (done and hidden, filtered out) is squeezed out, so a chain begins at its first open step. A click on a column header sorts the list flat instead.", maxBox)
 	last = Tick("hideDone", "Hide done", "Leaves out the quests this character has completed.", last)
-	last = Tick("mine", "Mine only", "Leaves out quests of the other side, another race or another class.", last)
+	last = Tick("mine", "Mine only", "Leaves out quests of the other faction, another race or another class.", last)
 	last = Tick("notLog", "Not in log", "Leaves out the quests already in your quest log: what is left is what there is still to pick up.", last)
 	last = Tick("onlyLog", "In log only", "Only the quests in your quest log, each with the rest of its chain: what led to it and what it leads to.", last)
 	last = Tick("obtainable", "Can take now", "Leaves out what this character cannot take yet: level too low, an earlier quest not done, a profession missing.", last)
@@ -1553,6 +1617,7 @@ local function Build(parent)
 		-- (in a fight the game cuts off a script that takes long: reading and searching the list wait for its end)
 		if InCombatLockdown and InCombatLockdown() then return end
 		-- the reading goes on a little every frame, and says how far it is
+		if stale and not reading then Q.Start() end -- (the store changed while the tab is open)
 		if reading then
 			Q.Step(16)
 			Q.Refresh()
@@ -1592,7 +1657,10 @@ function Q.Step(ms)
 		pcall(Link) -- (what was read is made whole and is what there is: not begun again on top of itself)
 		ready = true
 	end
-	if coroutine.status(reading) == "dead" then reading = nil end
+	if coroutine.status(reading) == "dead" then
+		reading = nil
+		dirty = true -- (whoever took the last step, the tab's own tick or the reader behind: the list is drawn)
+	end
 	return reading == nil
 end
 
@@ -1658,7 +1726,7 @@ local function TooltipLine(tip, data)
 	if safe then
 		tip:AddLine(DT.TIP .. ("|cff40ff40Safe to delete|r  |cff888888(%s)|r"):format(text))
 	else
-		tip:AddLine(DT.TIP .. ("|cffff4040NOT safe to delete|r  |cff888888(needed for %s: %s)|r"):format(text, status == "log" and "in your log" or status == "open" and "not taken yet" or "not done"))
+		tip:AddLine(DT.TIP .. ("|cffff4040NOT safe to delete|r  |cff888888(needed for %s: %s)|r"):format(text, status == "log" and "in your log" or status == "open" and "not taken yet" or status == "done" and "it can be done again" or status == "later" and "not open to you yet" or "not done"))
 	end
 end
 function Q.OnTooltip(tip, data)
@@ -1708,7 +1776,7 @@ DT:RegisterModule("quest", {
 			local ok, err = pcall(Q.Migrate, db)
 			if not ok then geterrorhandler()(err) end -- (what was not moved is still there for the next login)
 		end
-		db.types = db.types or {}
+		db.types, db.favs = db.types or {}, db.favs or {}
 		DT:Background({ name = "quests list", Start = Q.Start, Step = Q.Step })
 		-- (done and not-mine are left out unless asked for; what cannot be taken yet stays in)
 		if db.hideDone == nil then db.hideDone = true end
@@ -1723,8 +1791,10 @@ DT:RegisterModule("quest", {
 			TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(...) DT.Timed("tooltip: Quest", Q.OnTooltip, ...) end)
 		end
 		for _, event in ipairs({ "QUEST_TURNED_IN", "QUEST_ACCEPTED", "QUEST_REMOVED", "PLAYER_LEVEL_UP" }) do
-			DT:On(event, function()
+			DT:On(event, function(level)
 				me, dirty = nil, true
+				-- (the new level comes with the event: the game may not have updated what UnitLevel says yet)
+				if event == "PLAYER_LEVEL_UP" and tonumber(level) then Me().level = tonumber(level) end
 				if chain and chain:IsShown() then DrawChain() end -- (an open chain shows the new standing)
 			end)
 		end

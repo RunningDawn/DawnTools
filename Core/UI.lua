@@ -7,7 +7,7 @@ local UI = {}
 DT.UI = UI
 
 local WIDTH, HEIGHT = 960, 560
-local MIN_W, MIN_H = 900, 420 -- the Settings tab and the Market columns need this much
+local MIN_W, MIN_H = 960, 420 -- the row of tabs needs this much (narrower, Settings sat on Tools)
 local panels, buttons, separators, current = {}, {}, {}, nil
 local settingsTab
 
@@ -615,7 +615,7 @@ UI:Section("themes", "Themes", 20, function(panel)
 	local THEME_NOTES = {
 		original  = "The look DawnTools always had: dark, with the game's own buttons.",
 		modern    = "Slate dark panels with crisp 1px borders and cool cyan accents.",
-		ellesmere = "Ultra-dark minimal panels matched to EllesmereUI or your class color.",
+		ellesmere = "Ultra-dark minimal panels matched to EllesmereUI or your class colour.",
 		classic   = "Classic WoW stone and marble window chrome with gold tooltip borders.",
 	}
 	local y = -2
@@ -990,7 +990,11 @@ function Usage.Map(done)
 	end
 	Gc("stop") -- (so a garbage collection step in between does not hide what was made)
 	local mem, t0 = Gc("count"), debugprofilestop()
-	ToggleWorldMap()
+	-- (the map would not open: the collector is not left stopped for the session)
+	if not pcall(ToggleWorldMap) then
+		Gc("restart")
+		return done({ "Map: it could not be opened." })
+	end
 	local open = debugprofilestop() - t0
 	local watch, frames, longest, last = CreateFrame("Frame"), 0, 0, debugprofilestop()
 	watch:SetScript("OnUpdate", function(self)
@@ -1047,7 +1051,10 @@ UI:Section("debug", "Data Debug", 910, function(panel)
 	end
 	local x = 4
 	for _, b in ipairs({ { "Memory", 90, function() Show(Usage.Memory()) end }, { "Time (CPU)", 90, function() Show(Usage.Cpu()) end },
-		{ "Open the map", 110, function() Show({ "Map: opening..." }) Usage.Map(Show) end }, { "Clear", 70, function() box:SetText("") end } }) do
+		{ "Open the map", 110, function() Show({ "Map: opening..." }) Usage.Map(Show) end }, { "Clear", 70, function()
+			box:SetText("")
+			DT.db.debugLog = nil -- (out of the saved file too)
+		end } }) do
 		Button(panel, x, -54, b[2], b[1], b[3])
 		x = x + b[2] + 6
 	end
@@ -1168,6 +1175,65 @@ function UI:SelfTest()
 		for _, f in ipairs(failures) do DT:Print("  " .. f) end
 	end
 	return #failures
+end
+
+-- A box of details under a row of a table: what the columns have no room for. One per table.
+--   local box = DT.UI:DetailBox(panel)
+--   box:Open(row, key, lines)   under that row frame; lines: { "text" } or { "label", "value" } each; key: what
+--                               it is of (a row's id), so the same key again closes it (box:Toggle does that)
+--   box:Toggle(row, key, lines) open on a click, shut on a second click of the same row
+--   box:Close()                 box.key: what it shows (nil: shut). A table closes it when it scrolls or redraws
+--                               without that row, and calls box:Open again for the row that holds box.key.
+-- ponytail: it lies over the rows below it, it does not push them down.
+local DETAIL_LINE = 14
+function UI:DetailBox(parent)
+	local box = DT:SkinFrame(CreateFrame("Frame", nil, parent, "BackdropTemplate"), "popup")
+	box:SetFrameLevel((parent:GetFrameLevel() or 1) + 20)
+	box:EnableMouse(true) -- (a click on it is not a click on the row under it)
+	box.left, box.right = {}, {}
+	box:Hide()
+	function box:Close()
+		self.key = nil
+		self:Hide()
+	end
+	function box:Open(row, key, lines)
+		self.key = key
+		self:ClearAllPoints()
+		self:SetPoint("TOPLEFT", row, "BOTTOMLEFT", 12, 0)
+		self:SetPoint("TOPRIGHT", row, "BOTTOMRIGHT", -12, 0)
+		for i = 1, math.max(#lines, #self.left) do
+			local line = lines[i]
+			local l, r = self.left[i], self.right[i]
+			if line and not l then
+				l = self:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+				l:SetPoint("TOPLEFT", 10, -6 - (i - 1) * DETAIL_LINE)
+				l:SetJustifyH("LEFT")
+				l:SetWordWrap(false)
+				r = self:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+				r:SetPoint("TOPLEFT", 150, -6 - (i - 1) * DETAIL_LINE)
+				r:SetPoint("RIGHT", -10, 0)
+				r:SetJustifyH("LEFT")
+				r:SetWordWrap(false)
+				self.left[i], self.right[i] = l, r
+			end
+			if l then
+				local two = type(line) == "table" and line[2] ~= nil
+				l:SetText(line and (type(line) == "table" and ("|cffffd100" .. tostring(line[1]) .. "|r") or tostring(line)) or "")
+				l:SetWidth(two and 136 or 0)
+				r:SetText(two and tostring(line[2]) or "")
+				l:SetShown(line ~= nil)
+				r:SetShown(two and true or false)
+			end
+		end
+		self.lines = lines
+		self:SetHeight(12 + #lines * DETAIL_LINE)
+		self:Show()
+	end
+	function box:Toggle(row, key, lines)
+		if self.key == key and self:IsShown() then return self:Close() end
+		self:Open(row, key, lines)
+	end
+	return box
 end
 
 ---------------------------------------------------------------------------

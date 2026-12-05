@@ -104,8 +104,11 @@ local function OnMessage(kind, payload, sender)
 		for id in list:gmatch("%d+") do
 			if n >= MAX_IDS then break end
 			id = tonumber(id)
-			ids[id], n = true, n + 1
-			Food.db.foods[id] = Food.db.foods[id] or {}
+			-- (from another machine: a number no item has is left out)
+			if id > 0 and id < 10000000 then
+				ids[id], n = true, n + 1
+				Food.db.foods[id] = Food.db.foods[id] or {}
+			end
 		end
 		Food.db.guild[name] = { t = DT.Now(), from = Short(sender), ids = ids }
 		dirty = true
@@ -172,8 +175,6 @@ local function Type(id)
 		end
 	end
 	db.types[id] = gives
-	-- ponytail: the tooltip of a food that fell through is kept in the saved file, to see what Forever words differently; drop once the groups are right
-	if gives == "Health only" or gives == "Special" then db.plain[id] = text:sub(1, 400) end
 	return gives
 end
 Food.Type = Type
@@ -183,22 +184,15 @@ Food.Type = Type
 ---------------------------------------------------------------------------
 
 local ROW_H, SIDE_W, TOP_H, SIDE_H = 18, 150, 28, 20
--- (a column of width 0 takes what is left; those of a width below 0 sit at the right edge, that wide, side by side)
-local RECIPE_W, WHERE_W, PROFIT_W, VENDOR_W = 170, 250, 92, 104
+-- (columns flow from the left in this order; one that does not fit the width is not drawn: DT.Craft.Flow)
 -- "Cooking skill": the band of its recipe (DT.CraftSkill): learned at, yellow, green, grey; blank where none is known
 -- "Profit (AH)" / "Profit (vendor)": what one cooking earns at today's prices, sold on the auction house or to a
 -- vendor (DT.Craft.Profit); hover the row for how it is made up
-local COLS = { { "Food", 168 }, { "Level", 52, true }, { "Cooking skill", 120 }, { "Gives", 84 }, { "This character", 84 }, { "Who can cook it", 0 },
-	{ "Recipe", -RECIPE_W }, { "Where to get it", -WHERE_W }, { "Profit (AH)", -PROFIT_W, true }, { "Profit (vendor)", -VENDOR_W, true } }
--- how far from the right edge a column of the right-hand group ends (the last: 0), and how wide that group is
-local function RightOf(c)
-	local w = 0
-	for i = c + 1, #COLS do
-		if COLS[i][2] < 0 then w = w - COLS[i][2] end
-	end
-	return w
-end
-local RIGHT_W = RightOf(0)
+-- "Where to get it" is four columns, as on the profession tabs: how, its zone or dungeon, the mob's level, the mob
+local COLS = { { "Food", 168 }, { "Level", 52, true }, { "Cooking skill", 120 }, { "Gives", 84 }, { "Profit (AH)", 80, true }, { "Recipe", 170 },
+	{ "Where", 84 }, { "Zone", 104 }, { "Lvl", 28, true }, { "Mob", 126 }, { "Profit (vendor)", 90, true }, { "This character", 84 }, { "Who can cook it", 0 } }
+-- (these begin with the most when first clicked; the others with the least)
+local DESC_FIRST = { ["Profit (AH)"] = true, ["Profit (vendor)"] = true, ["This character"] = true, ["Who can cook it"] = true }
 
 -- Where a recipe item comes from: a vendor (of my side, where there is one), else a mob that drops it, else a
 -- quest (a drop: a dungeon boss before any other mob). { kind = "buy" / "drop" / "quest", npc = id, name =, text = "Name  Zone", more = how many others,
@@ -241,9 +235,13 @@ function Food.Source(scroll)
 			foe = friendly and not Friendly(line.npc) or nil, lines = lines }
 	end
 	Pick("buy", by["Sold by"], true)
+	-- (sold by the other side's vendors alone: a drop or a quest of it comes first, the vendor if there is none)
+	local foe = found and found.foe and found
+	if foe then found = nil end
 	Pick("drop", by["Dungeon bosses"])
 	Pick("drop", by["Dropped by"])
 	Pick("quest", by["Reward of the quest"])
+	found = found or foe or nil
 	sources[scroll] = found or false
 	return found
 end
@@ -275,14 +273,16 @@ function Food.WhereFrame(row, width, right)
 		end
 		if d.src.foe then GameTooltip:AddLine(Food.STAR_NOTE, 1, 1, 1, true) end
 		GameTooltip:AddLine(d.src.quest and "Click: the quest's chain." or "Click: a waypoint to " .. (d.src.name or "it") .. ".", 0.5, 0.8, 1)
-		GameTooltip:AddLine("Shift-click: the recipe on the Items tab.", 0.5, 0.8, 1)
+		GameTooltip:AddLine("Right-click: every source, on the Items tab.", 0.5, 0.8, 1)
 		GameTooltip:Show()
 	end)
 	where:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	where:SetScript("OnMouseUp", function()
+	where:SetScript("OnMouseUp", function(_, button)
 		local d = row.data
 		if not (d and d.src) then return end
-		if IsShiftKeyDown and IsShiftKeyDown() then return Food.OpenItem(d.scroll, d.scrollName) end
+		-- (the held keys mean here what they mean on the recipe itself; the right button: all its sources)
+		if d.scroll and DT:ItemClick(d.scroll, d.scrollName, button) then return end
+		if button == "RightButton" then return Food.OpenItem(d.scroll, d.scrollName) end
 		if d.src.quest then
 			local quest = DT.Quest and DT.Quest.Entry and DT.Quest.Entry(d.src.quest)
 			if quest then DT.Quest.ShowChain(quest) else DT:Print("Open World, Quests once, then click again: the quests are not read yet.") end
@@ -293,8 +293,9 @@ function Food.WhereFrame(row, width, right)
 	return where
 end
 
--- (a red star before it: the other faction's vendor, mob or quest)
+-- (a red star before it: sold by the other faction's vendors alone, and nothing else gives it)
 Food.STAR_NOTE = "|cffff4040*|r |cff888888the other faction's: yours through the cross-faction auction house|r"
+Food.STAR_SHORT = "|cffff4040*|r |cff888888= the other faction's|r"
 local KIND = { buy = "|cffffd100Buy|r", drop = "|cffff8040Drop|r", quest = "|cff66aaffQuest|r" }
 -- the cell's words: "Buy 4s  Kira Cook  Booty Bay (+2)"; short: without who and where ("Buy 4s (+2)")
 local function WhereText(scroll, src, short)
@@ -309,8 +310,9 @@ local function WhereText(scroll, src, short)
 	return (src.foe and "|cffff4040*|r " or "") .. KIND[src.kind] .. price .. (short and "" or "  " .. src.text) .. (src.more > 0 and (" |cff888888(+%d)|r"):format(src.more) or "")
 end
 Food.WhereText = WhereText
-local panel, side, search, countText, bar
+local panel, side, search, countText, bar, detail
 local rows, heads, sideButtons, list, offset = {}, {}, {}, {}, 0
+local sections, vis, sig, lastOffset -- (the side list; which columns fit; and what they were; where the table was scrolled to)
 local picked -- the type picked on the left (nil = all)
 local filter = {} -- the boxes ticked beside the search box (DT.Craft.FILTERS): known, missing, profit, mats
 Food.filter = filter
@@ -345,34 +347,45 @@ local function Rebuild()
 		-- what cooking one earns (the profession tabs' sum: Modules/Craft.lua), and whether it passes the boxes ticked
 		local C = DT.Craft
 		local profit = C and C.Profit and C.Profit(C.ByItem(id)) or nil
-		if not camp and (not C or C.Passes(filter, known, profit, C.Have(profit))) and (q == "" or (name or ""):lower():find(q, 1, true)) then
-			counts[kind] = (counts[kind] or 0) + 1
-			if not picked or picked == kind then
-				local color = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality] and ITEM_QUALITY_COLORS[quality].hex or "|cffffffff"
-				local cooks = Cooks(id)
-				local band, b = DT.CraftBand(id), DT.CraftSkill and DT.CraftSkill[id]
-				local skill = b and (b[2] > 0 and b[2] or b[3]) -- (sorted by where it is learned; not known: by where it turns yellow)
+		if not camp and (not C or C.Passes(filter, known, profit, C.Have(profit))) then
+			-- (its recipe and where it is had: worked out for what is listed, and for what a search looks in)
+			local show = not picked or picked == kind
+			local band, b, skill, scroll, sName, sQuality, src
+			if show or q ~= "" then
+				band, b = DT.CraftBand(id), DT.CraftSkill and DT.CraftSkill[id]
+				skill = b and (b[2] > 0 and b[2] or b[3]) -- (sorted by where it is learned; not known: by where it turns yellow)
 				-- the recipe item that teaches it; none: a trainer does
-				local scroll = b and b[6] and b[6] > 0 and b[6] or nil
-				local sName, _, sQuality = nil, nil, nil
+				scroll = b and b[6] and b[6] > 0 and b[6] or nil
 				if scroll then
 					sName, _, sQuality = C_Item.GetItemInfo(scroll)
 					if not sName then awaited[scroll] = true end
 				end
-				local sColor = sQuality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[sQuality] and ITEM_QUALITY_COLORS[sQuality].hex or "|cffffffff"
-				local recipe = scroll and (sColor .. (sName or ("item " .. scroll)) .. "|r") or b and "|cff888888trainer|r" or ""
 				-- where to get the recipe: a vendor, a mob, a quest; a recipe without an item is taught by a trainer
-				local src = scroll and Food.Source(scroll) or nil
-				local where = scroll and WhereText(scroll, src) or b and "|cff888888Cooking trainer|r" or ""
-				list[#list + 1] = { id = id, name = name or ("item " .. id), level = level or 0, cooks = cooks, scroll = scroll, scrollName = sName, src = src, profit = profit,
-					(icon and ("|T%s:14|t "):format(icon) or "") .. color .. (name or ("item " .. id)) .. "|r",
-					level and level > 1 and tostring(level) or "", band and ("  " .. band) or "", kind,
-					not me.t and "|cff888888?|r" or known and "|cff40ff40known|r" or "|cffff4040missing|r",
-					cooks[1] and table.concat(cooks, ", ") or "|cff888888nobody known|r", recipe, where, profit and C.ProfitText(profit) or "", profit and C.ProfitText(profit, true) or "",
-					-- what each column sorts by ("who can cook it": by how many can; "where": by kind, then name)
-					sort = { name or ("item " .. id), level or 0, skill or 0, kind, not me.t and 1 or known and 2 or 0, #cooks, scroll and (sName or "") or b and "~" or "~~",
-						src and (src.kind .. " " .. (src.name or "")) or b and not scroll and "trainer" or "~~",
-						profit and profit.profit or -math.huge, profit and profit.vendorProfit or -math.huge } }
+				src = scroll and Food.Source(scroll) or nil
+			end
+			if q == "" or ((name or "") .. "\n" .. (src and ((src.zone or "") .. "\n" .. (src.mob or "")) or "") .. "\n" .. (sName or "")):lower():find(q, 1, true) then
+				counts[kind] = (counts[kind] or 0) + 1
+				if show then
+					local color = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality] and ITEM_QUALITY_COLORS[quality].hex or "|cffffffff"
+					local cooks = Cooks(id)
+					local sColor = sQuality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[sQuality] and ITEM_QUALITY_COLORS[sQuality].hex or "|cffffffff"
+					local recipe = scroll and (sColor .. DT.Favs.Star(scroll) .. (sName or ("item " .. scroll)) .. "|r") or b and "|cff888888trainer|r" or ""
+					local state = not me.t and "|cff888888?|r" or known and "|cff40ff40known|r" or "|cffff4040missing|r"
+					list[#list + 1] = { id = id, name = name or ("item " .. id), level = level or 0, cooks = cooks, makers = cooks, scroll = scroll, scrollName = sName, src = src, profit = profit, state = state,
+						recipe = scroll and (sName or ("item " .. scroll)) or b and "trainer" or nil,
+						(icon and ("|T%s:14|t "):format(icon) or "") .. DT.Favs.Star(id) .. color .. (name or ("item " .. id)) .. "|r",
+						level and level > 1 and tostring(level) or "", band and ("  " .. band) or "", kind,
+						profit and C.ProfitText(profit) or "", recipe,
+						scroll and WhereText(scroll, src, true) or b and "|cff888888trainer|r" or "", src and src.zone or "", src and src.level and tostring(src.level) or "", src and src.mob or "",
+						profit and C.ProfitText(profit, true) or "", state,
+						cooks[1] and table.concat(cooks, ", ") or "|cff888888nobody known|r",
+						-- what each column sorts by (empty text last; "who can cook it": by how many can; where: by kind)
+						sort = { name or ("item " .. id), level or 0, skill or 0, kind, profit and profit.profit or -math.huge,
+							scroll and (sName or "") or b and "~" or "~~",
+							src and src.kind or b and not scroll and "trainer" or "~~", src and src.zone or "~~", src and tonumber(src.level) or 0, src and src.mob or "~~",
+							profit and profit.vendorProfit or -math.huge,
+							not me.t and 1 or known and 2 or 0, #cooks } }
+				end
 			end
 		end
 	end
@@ -392,9 +405,25 @@ local function Rebuild()
 		total = total + n
 	end
 	table.sort(kinds)
-	local sections = { { label = ("All food (%d)"):format(total) } }
+	sections = { { label = ("All food (%d)"):format(total) } }
 	for _, kind in ipairs(kinds) do sections[#sections + 1] = { label = ("%s (%d)"):format(kind, counts[kind]), kind = kind } end
-	return sections
+end
+
+-- a row's cells (and what lies over them) as the columns that fit now: vis
+local function ApplyRow(row)
+	local a, b
+	for c, cell in ipairs(row.fcols) do
+		cell:SetShown(vis[c] and true or false)
+		if c >= 7 and c <= 10 and vis[c] then a, b = a or c, c end
+	end
+	row.where.on = a ~= nil
+	if a then
+		row.where:ClearAllPoints()
+		row.where:SetPoint("TOPLEFT", row.fcols[a], "TOPLEFT", 0, 0)
+		row.where:SetPoint("BOTTOMRIGHT", row.fcols[b], "BOTTOMRIGHT", 0, 0)
+	end
+	row.where:SetShown(a ~= nil and row.data and row.data.src and true or false)
+	row.over:SetShown(vis[6] and row.data and row.data.scroll and true or false)
 end
 
 local function MakeRow(i)
@@ -407,40 +436,29 @@ local function MakeRow(i)
 	for c, col in ipairs(COLS) do
 		local fs = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 		fs:SetPoint("LEFT", x, 0)
-		if col[2] > 0 then
-			fs:SetWidth(col[2] - 6)
-		elseif col[2] == 0 then
-			fs:SetPoint("RIGHT", -RIGHT_W - 6, 0)
-		else
-			fs:ClearAllPoints()
-			fs:SetPoint("RIGHT", -RightOf(c) - 6, 0)
-			fs:SetWidth(-col[2] - 6)
-		end
+		if col[2] > 0 then fs:SetWidth(col[2] - 6) else fs:SetPoint("RIGHT", -6, 0) end
 		fs:SetJustifyH(col[3] and "RIGHT" or "LEFT")
 		fs:SetWordWrap(false)
 		row.fcols[c] = fs
 		x = x + math.max(0, col[2])
 	end
-	row.where = Food.WhereFrame(row, WHERE_W, PROFIT_W + VENDOR_W)
+	-- over the shown ones of the four columns of where (ApplyRow)
+	row.where = Food.WhereFrame(row, 0, 0)
 	-- over the Recipe column: the recipe's own tooltip and link, not the food's
 	row.over = CreateFrame("Frame", nil, row)
-	row.over:SetPoint("TOPRIGHT", -WHERE_W - PROFIT_W - VENDOR_W, 0)
-	row.over:SetPoint("BOTTOMRIGHT", -WHERE_W - PROFIT_W - VENDOR_W, 0)
-	row.over:SetWidth(RECIPE_W)
+	row.over:SetAllPoints(row.fcols[6])
 	row.over:EnableMouse(true)
 	row.over:SetScript("OnEnter", function(self)
 		local d = row.data
 		if not (d and d.scroll) then return end
 		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
 		GameTooltip:SetHyperlink("item:" .. d.scroll)
-		GameTooltip:AddLine("Click: a link to read up on it.", 0.6, 0.6, 0.6)
-		GameTooltip:Show()
+		DT:ItemTipEnd(self, d.scroll, nil)
 	end)
 	row.over:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	row.over:SetScript("OnMouseUp", function(_, button)
 		local d = row.data
-		if not (d and d.scroll) or DT:ItemClick(d.scroll, d.scrollName, button) then return end
-		DT:ShowLink(d.scrollName or ("item " .. d.scroll), DT:ItemLink(d.scroll))
+		if d and d.scroll then DT:ItemClick(d.scroll, d.scrollName, button) end
 	end)
 	row:EnableMouse(true)
 	row:SetScript("OnEnter", function(self)
@@ -451,15 +469,16 @@ local function MakeRow(i)
 		GameTooltip:AddLine(" ")
 		GameTooltip:AddLine(d.cooks[1] and ("Can cook it: " .. table.concat(d.cooks, ", ")) or "Nobody known who can cook it.", 1, 1, 1, true)
 		if d.profit and DT.Craft then DT.Craft.ProfitTip(GameTooltip, d.profit) end
-		GameTooltip:AddLine("Click: a link to read up on it.", 0.6, 0.6, 0.6)
-		GameTooltip:Show()
+		DT:ItemTipEnd(self, d.id, "Click: details.")
 	end)
 	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	row:SetScript("OnMouseUp", function(self, button)
-		if not self.data or DT:ItemClick(self.data.id, self.data.name, button) then return end
-		DT:ShowLink(self.data.name, DT:ItemLink(self.data.id))
+		local d = self.data
+		if not d or DT:ItemClick(d.id, d.name, button) then return end
+		detail:Toggle(self, d.id, DT.Craft.DetailLines(d, "Who can cook it", true))
 	end)
 	rows[i] = row
+	ApplyRow(row)
 	return row
 end
 
@@ -481,20 +500,40 @@ local function SideButton(i)
 	b.label:SetWordWrap(false)
 	b:SetScript("OnClick", function(self)
 		if not self.section then return end
-		picked, offset = self.section.kind, 0
+		picked, offset, dirty = self.section.kind, 0, true
+		detail:Close()
 		Food.Refresh()
 	end)
 	sideButtons[i] = b
 	return b
 end
 
-local function Refresh()
+-- the headings and rows as the columns that fit the width now (only when that changed)
+local function Layout()
+	local W = (panel:GetWidth() or 0) - SIDE_W - 8 - 12
+	local xs, v = DT.Craft.Flow(COLS, W)
+	local s = ""
+	for c = 1, #COLS do s = s .. (v[c] and "1" or "0") end
+	vis = v
+	for c, h in ipairs(heads) do
+		if COLS[c][2] == 0 then h:SetWidth(math.max(1, math.min(160, W - xs[c] - 6))) end
+	end
+	if s == sig then return end
+	sig = s
+	for c, h in ipairs(heads) do h:SetShown(v[c] and true or false) end
+	for _, row in ipairs(rows) do ApplyRow(row) end
+end
+
+-- Draws the rows from the list already built (scrolling, resizing); Refresh builds it first.
+local function Paint()
 	if not panel then return end
-	dirty = false
-	local sections = Rebuild()
+	if not sections then return Food.Refresh() end
+	Layout()
 	local fit = math.max(1, math.floor((panel:GetHeight() - TOP_H - ROW_H) / ROW_H))
 	local max = math.max(0, #list - fit)
 	offset = math.max(0, math.min(offset, max))
+	if offset ~= lastOffset then detail:Close() end -- (the table scrolled)
+	lastOffset = offset
 	bar:SetMinMaxValues(0, max)
 	bar:SetValue(offset)
 	bar:SetShown(max > 0)
@@ -503,11 +542,13 @@ local function Refresh()
 		local d = i <= fit and list[offset + i]
 		local row = rows[i] or (d and MakeRow(i))
 		if row then
+			-- (a tooltip that spoke of the food that was here)
+			if (row.data and row.data.id) ~= (d and d.id) and GameTooltip.IsOwned and (GameTooltip:IsOwned(row) or row.over and GameTooltip:IsOwned(row.over) or row.where and GameTooltip:IsOwned(row.where)) then GameTooltip:Hide() end
 			row.data = d or nil
 			row:SetShown(d and true or false)
 			for c, cell in ipairs(row.fcols) do cell:SetText(d and d[c] or "") end
-			row.over:SetShown(d and d.scroll and true or false) -- (no recipe item: the row's own hover, the food)
-			row.where:SetShown(d and d.src and true or false)
+			row.over:SetShown(vis[6] and d and d.scroll and true or false) -- (no recipe item: the row's own hover, the food)
+			row.where:SetShown(row.where.on and d and d.src and true or false)
 		end
 	end
 	for i = 1, math.max(#sections, #sideButtons) do
@@ -525,16 +566,39 @@ local function Refresh()
 	for c, h in ipairs(heads) do
 		h.text:SetText("|cffffd100" .. COLS[c][1] .. (sortBy.col == c and (sortBy.desc and " v" or " ^") or "") .. "|r")
 	end
+	-- (the box of details: on the row that still shows its food, else shut)
+	if detail.key then
+		local hit
+		for _, row in ipairs(rows) do
+			if row:IsShown() and row.data and row.data.id == detail.key then hit = row end
+		end
+		if hit then detail:Open(hit, detail.key, DT.Craft.DetailLines(hit.data, "Who can cook it", true)) else detail:Close() end
+	end
+end
+
+local function Refresh()
+	if not panel then return end
+	dirty = false
+	Rebuild()
+	Paint()
 	local me = Me()
 	countText:SetText(not next(Food.db.foods) and "|cff888888Open your Cooking window once: the food list is read from it.|r"
 		or not me.t and (filter.known and "|cff888888Nothing known on this character: it has no Cooking, or its Cooking window was never opened.|r"
 			or ("%d foods  |cff888888Open the Cooking window on this character to see what it lacks.|r"):format(#list))
 		or ("%d foods, %d of them known to this character"):format(#list, Count(me.ids)))
 end
+-- (from outside: the list is built anew, whatever was changed)
 Food.Refresh = Refresh
 
 local function Build(parent)
 	panel = parent
+	detail = DT.UI:DetailBox(panel)
+	Food.detail, Food.panel = detail, panel
+	-- (the sort of this table last time: a column number that is gone falls back to the default)
+	local saved = Food.db.sorts and Food.db.sorts.food
+	if type(saved) == "table" and type(saved.col) == "number" and COLS[saved.col] then
+		sortBy = { col = saved.col, desc = saved.desc and true or false }
+	end
 	side = CreateFrame("Frame", nil, panel)
 	side:SetPoint("TOPLEFT", 0, -2)
 	side:SetPoint("BOTTOMLEFT", 0, 0)
@@ -549,6 +613,7 @@ local function Build(parent)
 	search:SetAutoFocus(false)
 	search:HookScript("OnTextChanged", function() -- (hooked: the template's own handler shows the "Search" hint)
 		offset, dirty = 0, true
+		if sections then Refresh() end -- (at once: the list is narrowed as you type)
 	end)
 	search:SetScript("OnEnterPressed", search.ClearFocus)
 	search:SetScript("OnEscapePressed", function(self)
@@ -563,9 +628,16 @@ local function Build(parent)
 			Refresh()
 		end)
 	end
+	-- (top right: what the red star before a "Where" means; a small width of its own, the count line ends before it)
+	local star = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	star:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -12, -8)
+	star:SetWidth(130)
+	star:SetJustifyH("RIGHT")
+	star:SetWordWrap(false)
+	star:SetText(Food.STAR_SHORT)
 	countText = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	countText:SetPoint("LEFT", last, "RIGHT", 12, 0)
-	countText:SetPoint("RIGHT", panel, "RIGHT", -8, 0)
+	countText:SetPoint("RIGHT", star, "LEFT", -8, 0)
 	countText:SetJustifyH("LEFT")
 	countText:SetWordWrap(false)
 
@@ -573,8 +645,8 @@ local function Build(parent)
 	for c, col in ipairs(COLS) do
 		-- click to sort, again to turn it round
 		local h = CreateFrame("Button", nil, panel)
-		if col[2] < 0 then h:SetPoint("TOPRIGHT", -12 - RightOf(c) - 6, -TOP_H) else h:SetPoint("TOPLEFT", x, -TOP_H) end
-		h:SetSize(col[2] > 0 and col[2] - 6 or col[2] < 0 and -col[2] - 6 or 160, ROW_H)
+		h:SetPoint("TOPLEFT", x, -TOP_H)
+		h:SetSize(col[2] > 0 and col[2] - 6 or 160, ROW_H)
 		h.text = h:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 		h.text:SetAllPoints()
 		h.text:SetJustifyH(col[3] and "RIGHT" or "LEFT")
@@ -583,11 +655,15 @@ local function Build(parent)
 			if sortBy.col == c then
 				sortBy.desc = not sortBy.desc
 			else
-				-- (names and levels from the start; "this character" and "who can cook it" from the most)
-				sortBy.col, sortBy.desc = c, c == 5 or c == 6 or c == 9 or c == 10
+				-- (names and levels from the start; the profits, "this character" and "who can cook it" from the most)
+				sortBy.col, sortBy.desc = c, DESC_FIRST[col[1]] or false
 			end
+			Food.db.sorts = Food.db.sorts or {}
+			Food.db.sorts.food = { col = sortBy.col, desc = sortBy.desc }
+			dirty = true
 			Refresh()
 		end)
+		if DT.Craft then DT.Craft.HeadTip(h, col[1]) end
 		heads[c] = h
 		x = x + math.max(0, col[2])
 	end
@@ -607,16 +683,16 @@ local function Build(parent)
 	bar:SetThumbTexture(bar.thumb)
 	bar:SetScript("OnValueChanged", function(_, value)
 		value = math.floor(value + 0.5)
-		if value == offset then return end -- (Refresh sets the bar too)
+		if value == offset then return end -- (Paint sets the bar too)
 		offset = value
-		Refresh()
+		Paint()
 	end)
 	panel:EnableMouseWheel(true)
 	panel:SetScript("OnMouseWheel", function(_, delta)
 		offset = offset - delta * 3
-		Refresh()
+		Paint()
 	end)
-	panel:SetScript("OnSizeChanged", Refresh)
+	panel:SetScript("OnSizeChanged", Paint)
 	local nextUpdate = 0
 	DT.OnUpdate(panel, "tab: Cooking", function()
 		if GetTime() < nextUpdate then return end
@@ -633,12 +709,17 @@ DT:RegisterModule("food", {
 	title = "Cooking",
 	version = 1,
 	slash = "/dtfood",
-	tab = { id = "food", title = "Cooking", defaultOrder = 50, under = "craft", create = Build, onShow = function() Refresh() end },
+	tab = { id = "food", title = "Cooking", defaultOrder = 50, under = "craft", create = Build,
+		onShow = function()
+			if detail then detail:Close() end
+			Refresh()
+		end,
+		onHide = function() if detail then detail:Close() end end },
 	onEnable = function(mod)
 		local db = mod.db
 		db.foods, db.mine, db.guild, db.types = db.foods or {}, db.mine or {}, db.guild or {}, db.types or {}
-		db.plain = db.plain or {}
-		if db.typesV ~= TYPES then db.types, db.plain, db.typesV = {}, {}, TYPES end
+		db.plain = nil -- (was: the tooltips of foods no group was found for, kept to look at)
+		if db.typesV ~= TYPES then db.types, db.typesV = {}, TYPES end
 		Food.db, Food.me = db, UnitGUID("player")
 		local me = db.mine[Food.me] or { ids = {} }
 		db.mine[Food.me] = me
@@ -659,6 +740,12 @@ DT:RegisterModule("food", {
 			if awaited[id] then awaited[id], dirty = nil, true end
 		end)
 		DT:On("DT_MARKET_UPDATE", function() dirty = true end) -- (the profit columns)
+		DT:On("DT_FAVS", function() dirty = true end) -- (the star before a name)
+		-- (recipes or the game database came from a guild member: where a recipe is had may be known now)
+		DT:On("DT_DATA_UPDATE", function()
+			sources = {}
+			dirty = true
+		end)
 		DT:On("DT_SETTINGS", function(name, key)
 			if name == "food" and key == "share" then Send() end
 		end)

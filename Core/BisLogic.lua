@@ -134,6 +134,37 @@ function BL.Stats(game, lines)
 	return s
 end
 
+-- What an enchant on an item gives, from the line it adds to the item's tooltip: "Defense +7", "+7 Stamina",
+-- "Enchanted: +4 All Stats", "Ranged Attack Power +24/Stamina +10/Hit +1%". A part in neither form is read as
+-- an item's own line. A number without "%" for a stat counted in rating is rating.
+-- ponytail: by the enchant's words, so one whose name lies about its number reads wrong: a list by enchant
+-- number for those, when one is found.
+local ENCH = { defense = "def", stamina = "sta", strength = "str", agility = "agi", intellect = "int", spirit = "spi", armor = "armor",
+	hit = "hit", ["spell hit"] = "shit", ["critical strike"] = "crit", crit = "crit", haste = "haste", dodge = "dodge", parry = "parry",
+	expertise = "exp", ["block value"] = "bv", ["attack power"] = "ap", ["ranged attack power"] = "rap", ["spell damage"] = "sp",
+	healing = "heal", ["spell power"] = { "sp", "heal" }, ["healing and spell damage"] = { "sp", "heal" },
+	["all stats"] = { "str", "agi", "sta", "int", "spi" } }
+function BL.Enchant(lines)
+	local s = {}
+	for _, line in ipairs(lines or {}) do
+		for part in tostring(line):lower():gsub("^enchanted: ", ""):gmatch("[^/]+") do
+			part = part:gsub("^%s+", ""):gsub("[%s%.]+$", "")
+			local n, pct, word = part:match("^%+" .. NUM .. "(%%?) (.+)$")
+			if not n then word, n, pct = part:match("^(.-) %+" .. NUM .. "(%%?)$") end
+			local to = word and ENCH[word]
+			if to then
+				for _, w in ipairs(type(to) == "table" and to or { to }) do
+					s[w] = (s[w] or 0) + tonumber(n) / (pct == "" and BL.RATING[w] or 1)
+				end
+			else
+				BL.Add(s, BL.Stats(nil, { part }))
+			end
+		end
+	end
+	s.shit, s.scrit = s.shit or s.hit, s.scrit or s.crit
+	return s
+end
+
 -- What a consumable or an enchant gives, from its "Use:" line or its spell's text ("Permanently enchant bracers to
 -- increase Strength by 9", "gain 25 Stamina and Spirit"). A short effect ("for 15 sec": a proc) is not counted.
 -- ponytail: health counts as Stamina, ten to one; a proc (Crusader) counts nothing.

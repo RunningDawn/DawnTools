@@ -3,8 +3,8 @@
 -- with what it drops: the chance where known, how often the guild has seen it drop, and the auction price.
 --
 -- Where it comes from:
---   the dungeons, bosses and drops   DT.Dungeons: rows of the game database (Core/DBSeed.lua), of the seed addon or of an
---                                    installed OneForAll (GPL-3.0-or-later), whichever is the later version, whole
+--   the dungeons, bosses and drops   DT.Dungeons: rows of the game database (Core/DBSeed.lua), put there from the seed addon or
+--                                    an installed OneForAll (GPL-3.0-or-later), whichever is the later version, whole
 --   more of them                     the AtlasLootClassic addon where it is installed, read while the game runs
 --                                    through its own tables: its raids and whatever the list above lacks, and
 --                                    drop chances. Nothing of it is copied, kept or passed on (it is GPL version 2).
@@ -60,13 +60,11 @@ end
 -- Every dungeon and raid, the lowest first:
 --   { key, name, lo, hi, bosses = { { key, name, npc, rare, items = { id, ... }, chance = { [id] = in a hundred } } } }
 -- Put together, in this order, from
---   1. the list in the game database (DT.Dungeons, Core/DBSeed.lua);
---   2. the OneForAll addon where it is installed, read while the game runs: a newer one knows bosses and drops
---      the shipped list does not have yet. What it adds is noted (db.adds) to be told to the guild;
---   3. what guild members told of theirs (db.more), where sharing was agreed to;
---   4. the AtlasLootClassic addon where installed: dungeons and raids none of the above has, and the items it lists
---      that those above do not (Forever's own, added to a boss).
--- Read once a session, and again when the guild tells of more.
+--   1. the list in the game database (DT.Dungeons, Core/DBSeed.lua: it holds what the seed addon, an installed
+--      OneForAll and the guild's shared rows know);
+--   2. the AtlasLootClassic addon where installed: dungeons and raids the list does not have, and the items it lists
+--      that the list does not (Forever's own, added to a boss).
+-- Read once a session, and again when the game database changes (DT_DATA_UPDATE).
 local list, byNpc, byKey
 
 -- One boss, or more drops of one, into the list. items = { { id, chance (0: not known) }, ... }.
@@ -253,8 +251,9 @@ end
 
 local ROW_H, SIDE_W, TOP_H, SIDE_H = 18, 230, 28, 18
 -- { title, width (0: to the right edge), right-justified, the line's field: its place, or a key }
-local COLS = { { "Boss / item", 290, false, 1 }, { "Slot", 96, false, 2 }, { "Upg", 34, false, "upg" }, { "Type", 104, false, 3 },
-	{ "Chance", 64, true, 4 }, { "Seen by the guild", 132, true, 5 }, { "Auction", 0, true, 6 } }
+-- (the widths: all of it fits the window at its narrowest, 960, with room left for a price)
+local COLS = { { "Boss / item", 240, false, 1 }, { "Slot", 84, false, 2 }, { "Upg", 34, false, "upg" }, { "Type", 84, false, 3 },
+	{ "Chance", 64, true, 4 }, { "Seen by the guild", 110, true, 5 }, { "Auction", 0, true, 6 } }
 -- a green arrow: an upgrade over my best set, by the BiS tab's reckoning
 local UPG = "|TInterface\\Buttons\\Arrow-Up-Up:14:14:0:0:32:32:0:32:0:32:64:255:64|t"
 local panel, side, search, note, bar
@@ -289,6 +288,13 @@ local function Listed()
 		if not d.lo or (mine >= d.lo - 3 and mine <= (d.hi or d.lo) + 5) then out[#out + 1] = d end
 	end
 	return out
+end
+
+-- a boss's level ("lvl 63") from the NPC's highest level; "" where it is not known
+local function BossLevel(boss)
+	local ok, v = pcall(DT.DB.Q, "npc", boss.npc or 0, "maxLevel")
+	v = ok and tonumber(v)
+	return boss.npc and v and v > 0 and ("|cff888888lvl " .. v .. "|r") or ""
 end
 
 local function Picked()
@@ -339,7 +345,7 @@ local function Rebuild()
 					-- (in the colour of where it stands: done green, in my log yellow, open white, not yet grey)
 					local color, depth = colors[r.status] or "|cffffffff", r.depth or 0
 					lines[#lines + 1] = { quest = r.e, depth = depth, status = r.status,
-						"    " .. ("    "):rep(math.min(depth, 6)) .. (depth > 0 and "|cff666666> |r" or "") .. ("|cff888888[%d]|r %s%s|r"):format(r.e.level, color, r.e.name),
+						"    " .. ("    "):rep(math.min(depth, 6)) .. (depth > 0 and "|cff666666> |r" or "") .. (Q.IsFav and Q.IsFav(r.e) and "|cffffd100*|r " or "") .. (r.e.level > 0 and ("|cff888888[%d]|r "):format(r.e.level) or "") .. color .. r.e.name .. "|r",
 						color .. (r.why or "") .. "|r", "", "", "", "" }
 				end
 			end
@@ -358,7 +364,7 @@ local function Rebuild()
 		local key = tostring(boss.key)
 		lines[at] = { boss = boss, group = key, shade = trash and GREYBAR or GOLD,
 			Fold(key) .. (trash and "|cffbbbbbbTrash|r  |cff888888what the other mobs here drop|r" or ("|cffffd100%s|r%s"):format(boss.name, boss.rare and "  |cff80c0ffrare|r" or "")),
-			"", "", "", kills > 0 and ("|cffaaaaaalooted %d time%s|r"):format(kills, kills == 1 and "" or "s") or "", "" }
+			BossLevel(boss), "", "", kills > 0 and ("|cffaaaaaalooted %d time%s|r"):format(kills, kills == 1 and "" or "s") or "", "" }
 		-- (what was seen to drop and is not in the list is listed after it)
 		local ids, listed = {}, {}
 		for _, id in ipairs(boss.items) do ids[#ids + 1], listed[id] = id, true end
@@ -369,6 +375,8 @@ local function Rebuild()
 		table.sort(extra)
 		for _, id in ipairs(extra) do ids[#ids + 1] = id end
 		local kept = 0
+		-- (the search finds a boss by its own name too: all it drops is listed then)
+		local named = q ~= "" and type(boss.name) == "string" and boss.name:lower():find(q, 1, true)
 		for _, id in ipairs((closed[key] and q == "") and {} or ids) do
 			local name, _, quality, _, _, kind, sub, _, slot, icon = info(id)
 			-- (one the game has not told us about yet: asked for once a session, a batch a pass)
@@ -377,16 +385,16 @@ local function Rebuild()
 				pcall(C_Item.RequestLoadItemDataByID, id)
 			end
 			local shown = name or ("item " .. id)
-			if q == "" or shown:lower():find(q, 1, true) then
+			if q == "" or named or shown:lower():find(q, 1, true) then
 				kept = kept + 1
 				local color = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality] and ITEM_QUALITY_COLORS[quality].hex or "|cffffffff"
 				local chance = D.Chance(boss, id)
 				local price = DawnMarket and DawnMarket.API.GetLatest and DawnMarket.API.GetLatest(id)
 				local times = seen[id] or 0
 				lines[#lines + 1] = { item = id, name = shown, upg = DT.Bis and DT.Bis.IsUpgrade and DT.Bis.IsUpgrade(id) and UPG or nil,
-					"    " .. (icon and ("|T%s:14|t "):format(icon) or "") .. color .. shown .. "|r" .. (not listed[id] and "  |cff66ccffseen by the guild|r" or ""),
+					"    " .. (icon and ("|T%s:14|t "):format(icon) or "") .. DT.Favs.Star(id) .. color .. shown .. "|r" .. (not listed[id] and "  |cff66ccffseen by the guild|r" or ""),
 					slot and slot ~= "" and (_G[slot] or slot) or "", sub or kind or "",
-					chance and ("%s%%"):format(chance % 1 == 0 and ("%d"):format(chance) or ("%.1f"):format(chance)) or "|cff888888-|r",
+					chance and chance > 0 and ("%s%%"):format(chance % 1 == 0 and ("%d"):format(chance) or ("%.1f"):format(chance)) or "|cff888888-|r",
 					kills > 0 and ("%d of %d  |cff888888(%d%%)|r"):format(times, kills, math.floor(times / kills * 100 + 0.5)) or "|cff888888-|r",
 					price and DT.Money(price) or "" }
 			end
@@ -424,10 +432,7 @@ local function MakeRow(i)
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		if d.item then
 			GameTooltip:SetHyperlink("item:" .. d.item)
-			GameTooltip:AddLine("Shift-click: link in chat. Shift-right-click: its web page. Hold Shift: compare.", 0.5, 0.8, 1)
-			DT.Favs.Hint(GameTooltip, d.item)
-			GameTooltip:Show()
-			DT:CompareTip(self)
+			DT:ItemTipEnd(self, d.item, nil)
 		elseif d.quest then
 			if DT.Quest and DT.Quest.Tooltip then DT.Quest.Tooltip(self, d.quest) end
 		elseif d.group then
@@ -444,14 +449,27 @@ local function MakeRow(i)
 		local d = self.data
 		if not d then return end
 		if d.item then
-			DT:LinkClick(button, DT:GameItemLink(d.item, d.name), d.name, DT:ItemLink(d.item), d.item)
+			DT:ItemClick(d.item, d.name, button)
 		elseif d.quest then
-			if DT.Quest and DT.Quest.ShowChain then DT.Quest.ShowChain(d.quest) end
+			-- (with Shift, as on the Quests tab: its link in chat, its web page)
+			local Q = DT.Quest
+			if Q and Q.Fav and IsAltKeyDown and IsAltKeyDown() then
+				Q.Fav(d.quest)
+				return D.Stale()
+			end
+			if Q and Q.GameLink and Q.Link and DT:LinkClick(button, Q.GameLink(d.quest), d.quest.name, Q.Link(d.quest)) then return end
+			-- (as its tooltip says, and as on the Quests tab: Ctrl a waypoint to who gives it, the right button marks it done)
+			if Q and Q.Waypoint and IsControlKeyDown and IsControlKeyDown() then return Q.Waypoint(d.quest) end
+			if Q and Q.Mark and button == "RightButton" then
+				Q.Mark(d.quest)
+				return D.Stale()
+			end
+			if Q and Q.ShowChain then Q.ShowChain(d.quest) end
 		elseif d.group then
 			-- (a heading: a right-click on a boss is a waypoint to it; any other click folds the group)
 			if button == "RightButton" and d.boss and d.boss.npc and DT.Npc and DT.Npc.Waypoint then
 				DT.Npc.Waypoint({ id = d.boss.npc, name = d.boss.name, zone = 0 })
-			else
+			elseif (search:GetText() or "") == "" then -- (folds are ignored while searching: nothing would show)
 				D.db.closed[d.group] = not D.db.closed[d.group] or nil
 				D.Refresh()
 			end
@@ -525,6 +543,7 @@ function D.Refresh(scrolled)
 		local d = i <= fit and lines[offset + i]
 		local row = rows[i] or (d and MakeRow(i))
 		if row then
+			if row.data ~= (d or nil) and GameTooltip.IsOwned and GameTooltip:IsOwned(row) then GameTooltip:Hide() end
 			row.data = d or nil
 			row:SetShown(d and true or false)
 			row.shade:SetShown(d and d.shade and true or false)
@@ -574,8 +593,6 @@ local function Build(parent)
 	end)
 	D.search = search
 	note = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	note:SetPoint("LEFT", search, "RIGHT", 12, 0)
-	note:SetPoint("RIGHT", panel, "RIGHT", -8, 0)
 	note:SetJustifyH("LEFT")
 	note:SetWordWrap(false)
 	D.note = note
@@ -626,7 +643,6 @@ local function Build(parent)
 		GameTooltip:Show()
 	end)
 	D.doneBox:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	note:ClearAllPoints()
 	note:SetPoint("LEFT", D.doneBox.label, "RIGHT", 12, 0)
 	note:SetPoint("RIGHT", panel, "RIGHT", -8, 0)
 
@@ -665,7 +681,7 @@ local function Build(parent)
 		offset = offset - delta * 3
 		D.Refresh(true)
 	end)
-	panel:SetScript("OnSizeChanged", D.Refresh)
+	panel:SetScript("OnSizeChanged", function() D.Refresh(true) end) -- (the rows there are, laid out anew: nothing is worked out again)
 	local nextUpdate = 0
 	DT.OnUpdate(panel, "tab: Dungeons", function()
 		if not dirty or GetTime() < nextUpdate then return end
@@ -738,6 +754,7 @@ DT:RegisterModule("dungeon", {
 			DT:On(event, function() pcall(D.Loot) end)
 		end
 		-- (an item's name and facts arrived: only for one this tab asked about)
+		DT:On("DT_FAVS", function() dirty = true end)
 		DT:On("GET_ITEM_INFO_RECEIVED", function(item) if asked[item] then dirty = true end end)
 	end,
 	held = function()

@@ -23,10 +23,13 @@ One window (`/dt`, or the minimap button) with a tab per tool. Most of it works 
 | **BiS** | The best gear for a spec. Any class and spec can be picked, by its picture; your own gear (worn, bags, bank as last seen) is rated for a spec of your class. Along the top: how far along you are, the caps (defense, hit, expertise) and your stats. Down the left: every slot with what is worn and what it is worth. On the right, for the slot clicked: the best you own, the pre-raid list's pick, and the five best quest rewards, dungeon drops, crafted and world-drop items of your level, each with its gain over what you wear and where it is from (the item list is read from QuestieDB at runtime, the dungeon list and recipes are DawnTools' own). Also the next upgrades in order, and a line on item tooltips with what an item would gain. Comes with default stat weights for every spec. Weights and caps are all changeable; below level 60 the defense cap goes with the level. The pre-raid list is for Protection warriors so far. | No |
 | **Tools → Range** | Estimated distance to target and focus. | No |
 | **Tools → MP5** | Five-second-rule indicator. | No |
+| **Tools → FPS** | The frame rate as a number on screen. | No |
+| **Tools → Stats** | Armor, miss, dodge, parry, block and the stats your spec cares about, on screen. | No |
+| **Tools → Chat Saver** | Keeps your chat windows and channels by name, put back on any character. | No |
 | **Tools → Tracker** | A button that targets a name and pings or marks it. | No |
 | **Tools → Enemies** | A list on screen of enemy players in sight: level, class, distance, and who has you targeted. | No |
 | **Tools → Chat History** | Up and Down in the chat line bring back what you sent, as in a shell; remembered across sessions. | No |
-| **Tools → Carrot** | Carrot on a Stick on when you mount, your trinket back when you dismount. | No |
+| **Tools → Trinket** | Carrot on a Stick on when you mount, your own trinket back a little after you dismount (at once before a fight). The Argent Dawn trinkets in the Plaguelands, if you tick them. | No |
 | **Tools → Gather** | 3D soft-target highlights for nearby herbs, veins, chests, barrels, fishing pools and quest objects (~15 yards); off by default. | Discovered nodes, opt-in |
 | **Settings → Built-ins** | The game's own switches that are hard to find, in one place (auto loot, cooldown numbers, action bars, error speech, raid frames, combat text…). | No |
 | **Settings → Data Sync** | How complete each kind of data is, what went to and came from the guild, and which optional addons are installed. | No |

@@ -1,12 +1,14 @@
 -- DawnZone
 -- The zones of the game: on the left each with the levels it is for and whose it is; on the right, for the
 -- one picked, what is to be had there: quests, dungeons, rares, services, fish, herbs and ore, and the
--- dearest things its mobs drop. Local only; nothing is saved but which zone was looked at.
+-- dearest things its mobs drop. Local only; what is saved is how the list is set (mine, dungeons, side) and
+-- which zone was looked at.
 --
--- No addon on this machine gives a zone's levels or its side to read, so both are worked out from the NPCs
--- (which covers Forever's own zones too): estimates, not official numbers, as the panel says.
---   levels: the levels of the zone's ordinary hostile mobs that stand somewhere on the map, without the
---           lowest and the highest tenth (one stray mob does not stretch it)
+-- No addon on this machine gives a zone's levels or its side to read, so both are worked out from the quests
+-- and NPCs (which covers Forever's own zones too): estimates, not official numbers, as the panel says.
+--   levels: the levels of the zone's quests where there are four or more; else those of its ordinary hostile
+--           mobs that stand somewhere on the map; either way without the lowest and the highest tenth (one
+--           stray one does not stretch it)
 --   side:   whose service NPCs and quest givers stand there
 -- Everything else is read where it lives: NPCs, quests and items from QuestieDB through the other tabs'
 -- lists, dungeons from Questie's zone table, fish from the Fish tab, herbs and ore from the player's own
@@ -215,6 +217,20 @@ end
 -- What a zone has
 ---------------------------------------------------------------------------
 
+-- the NPC tab on a zone with one kind ticked and nothing else narrowing the list (a level range, a side, "with a
+-- known location": they would empty it for another reason)
+local function ShowNpcs(z, kind)
+	local N = DT.Npc
+	local db = N.db
+	db.zone, db.zoneOnly, db.types, db.min, db.max, db.side, db.located = z.name, nil, { [kind] = true }, nil, nil, nil, nil
+	if N.minBox then
+		N.minBox:SetText("")
+		N.maxBox:SetText("")
+		N.locatedBox:SetChecked(false)
+	end
+	DT.UI:Show("npc")
+end
+
 local function Money(copper)
 	return DT.Money(math.floor(copper + 0.5))
 end
@@ -224,7 +240,7 @@ end
 function Z.Nodes(z, kind)
 	local ok, gm = pcall(function() return LibStub("AceAddon-3.0"):GetAddon("GatherMate2", true) end)
 	if not (ok and gm and gm.gmdbs) then return nil, "needs the GatherMate2 addon" end
-	local map = DT.Npc.MapOf(z.area)
+	local map = Z.MapOf(z) -- (a place may go under several numbers)
 	local store
 	pcall(function() store = map and gm.gmdbs[kind] and gm.gmdbs[kind][map] end)
 	if type(store) ~= "table" or not next(store) then return nil, "none recorded here yet (GatherMate2's Import fills these in)" end
@@ -357,10 +373,11 @@ function Z.Lines(z)
 		Head("Dungeons")
 		for _, d in ipairs(dungeons) do
 			local inside = byName[d.name]
+			inside = inside and not inside.junk and inside or nil
 			Line(("%s%s%s"):format(tostring(d.name), inside and inside.lo and ("  |cff888888" .. Levels(inside) .. "|r") or "",
-				d.door and "  |cff80c0ff(waypoint to its door)|r" or ""), d.door and function()
+				d.door and "  |cff80c0ff(waypoint to its door)|r" or inside and "  |cff80c0ff(show it)|r" or ""), d.door and function()
 				DT.Npc.Pin(d.door[1], d.door[2], d.door[3], tostring(d.name))
-			end or nil)
+			end or inside and function() Z.Pick(inside) end or nil)
 		end
 	end
 
@@ -371,7 +388,7 @@ function Z.Lines(z)
 			local e = z.rares[i]
 			Line(("%s  |cff888888level %d%s|r"):format(e.name, e.max, e.rank == 2 and ", elite" or ""), function() DT.Npc.Waypoint(e) end)
 		end
-		if #z.rares > 12 then Line(("|cff888888and %d more: the NPC tab lists them (type Rare, this zone)|r"):format(#z.rares - 12)) end
+		if #z.rares > 12 then Line(("and %d more: the NPC tab lists them  |cff80c0ff(show)|r"):format(#z.rares - 12), function() ShowNpcs(z, "Rare") end) end
 	end
 
 	-- services
@@ -382,11 +399,7 @@ function Z.Lines(z)
 	if services[1] then
 		Head("Services")
 		for _, t in ipairs(services) do
-			Line(("%s  |cff888888%d|r  |cff80c0ff(show)|r"):format(t, z.services[t]), function()
-				local db = DT.Npc.db
-				db.zone, db.zoneOnly, db.types = z.name, nil, { [t] = true }
-				DT.UI:Show("npc")
-			end)
+			Line(("%s  |cff888888%d|r  |cff80c0ff(show)|r"):format(t, z.services[t]), function() ShowNpcs(z, t) end)
 		end
 	end
 
@@ -402,7 +415,7 @@ function Z.Lines(z)
 			Head("Fish" .. (best.skill and ("  |cff888888fishing skill " .. best.skill .. "|r") or ""))
 			for i = 1, math.min(5, #best.fish) do
 				local f = best.fish[i]
-				Line(("%s  |cff888888%d%% of casts, %s each|r"):format(DT.Fish.Name(f[1]), math.floor(f[2] * 100 + 0.5), Money(DT.Fish.Worth(f[1]))), nil, f[1])
+				Line(("%s  |cff888888%d%% of casts, %s each|r"):format(DT.Favs.Star(f[1]) .. DT.Fish.Name(f[1]), math.floor(f[2] * 100 + 0.5), Money(DT.Fish.Worth(f[1]))), nil, f[1])
 			end
 			Line(("|cff888888%s About %s a cast.|r"):format(best.casts and ("From your own " .. best.casts .. " casts.") or "A guess from the built-in list.", Money(best.per)))
 		end
@@ -434,7 +447,7 @@ function Z.Lines(z)
 		for _, d in ipairs(drops) do
 			local from = d.from > 0 and NameOf("Npc", d.from) or NameOf("Object", -d.from)
 			local name = NameOf("Item", d.id) or ("item " .. d.id)
-			Line(("%s  |cffffd100%s|r  |cff888888%s|r"):format(name, Money(d.price), from or ""), function()
+			Line(("%s  |cffffd100%s|r  |cff888888%s|r"):format(DT.Favs.Star(d.id) .. name, Money(d.price), from or ""), function()
 				if not items then
 					items = {}
 					for _, e in ipairs(DT.Item.All()) do items[e.id] = e end
@@ -450,15 +463,15 @@ end
 -- The tab: zones on the left, the one picked on the right
 ---------------------------------------------------------------------------
 
-local ROW_H, LEFT_W, TOP_H, LINE_H = 18, 330, 50, 16
-local COLS = { { "Zone", 180 }, { "Levels", 70 }, { "Side", 80 } }
+local ROW_H, LEFT_W, TOP_H, LINE_H = 18, 370, 50, 16
+local COLS = { { "Zone", 150 }, { "Levels", 54 }, { "Side", 70 }, { "Quests", 50 }, { "Rares", 46 } }
 local SIDE_COLOR = { Alliance = "|cff6090ff", Horde = "|cffff5050", Contested = "|cffffd100", [""] = "|cff888888" }
 local panel, search, countText, bar, right, mineBox, dungeonBox, sideButton
 local rows, heads, list, offset = {}, {}, {}, 0
 local sortCol, sortDesc
 local lines, lineOffset, picked = {}, 0, nil
 local linesFor, linesStale -- the zone the lines are of; something changed since
-local dirty, searchAt = true, nil
+local dirty, searchAt, retryAt = true, nil, 0
 
 local function Waiting()
 	return not (DT.Npc.Ready() and DT.Quest.Ready())
@@ -469,10 +482,9 @@ local function Rebuild()
 		list = {}
 		return
 	end
-	-- (built once; again, a few times at most, while Questie had no dungeons to tell of yet; and when the lists
-	-- of NPCs and quests were read anew)
+	-- (built once, and when the lists of NPCs and quests were read anew; for Questie's dungeons see Retry)
 	if built and (from[1] ~= DT.Npc.All() or from[2] ~= DT.Quest.All()) then built = false end
-	if not built or (Z.noZdb and (Z.tries or 0) < 5) then
+	if not built then
 		Z.tries = (Z.tries or 0) + 1
 		Z.Build()
 		if picked then picked = byName[picked.name] end
@@ -483,7 +495,8 @@ local function Rebuild()
 		local z = r.e
 		list[i] = { z = z, score = r.score,
 			(z.dungeon and "|cffc080ff" or "|cffffffff") .. z.name .. "|r", LevelColor(z, mine) .. Levels(z) .. "|r", SIDE_COLOR[z.side] .. (z.dungeon and "Dungeon" or z.side) .. "|r",
-			sort = { z.nameL, z.lo or 999, z.dungeon and "Dungeon" or z.side } }
+			"|cff888888" .. #z.quests .. "|r", "|cff888888" .. #z.rares .. "|r",
+			sort = { z.nameL, z.lo or 999, z.dungeon and "Dungeon" or z.side, #z.quests, #z.rares } }
 	end
 	table.sort(list, function(a, b)
 		if sortCol then
@@ -514,7 +527,6 @@ local function Rebuild()
 			if not (row.z.dungeon and row.z.parent and listed[row.z.parent]) then
 				out[#out + 1] = row
 				for _, child in ipairs(under[row.z] or {}) do
-					child.depth = 1
 					child[1] = "    |cff666666> |r" .. child[1]
 					out[#out + 1] = child
 				end
@@ -522,6 +534,21 @@ local function Rebuild()
 		end
 		list = out
 	end
+end
+
+-- Questie's list of dungeons was not there at the last build: built again, from the tab being shown and from a slow
+-- timer of it, five times at most
+local function Retry()
+	if not (built and Z.noZdb and (Z.tries or 0) < 5) or Waiting() then return end
+	Z.tries = (Z.tries or 0) + 1
+	Z.Build()
+	if picked then picked = byName[picked.name] end
+	dirty = true
+end
+
+-- a tooltip left up over a row that is refilled is hidden
+local function Untip(row)
+	if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(row) then GameTooltip:Hide() end
 end
 
 local MakeLine
@@ -532,6 +559,7 @@ local function DrawRight()
 	lineOffset = math.max(0, math.min(lineOffset, #lines - fit))
 	for i, row in ipairs(right.rows) do
 		local d = i <= fit and lines[i + lineOffset] or nil
+		Untip(row)
 		row.data = d
 		row:SetShown(d ~= nil)
 		if d then
@@ -570,13 +598,13 @@ function Z.Pick(z)
 	picked = z
 	Z.db.last = z and z.name or nil
 	lineOffset = 0
-	Z.Refresh()
+	Z.Refresh("paint") -- (the list itself did not change: only the highlight and the right side)
 end
 
--- scrolled = only the list moved
+-- scrolled = only the list moved; "paint" = the list is as it was, the rest is drawn anew
 function Z.Refresh(scrolled)
 	if not panel then return end
-	if scrolled ~= true then
+	if scrolled ~= true and scrolled ~= "paint" then
 		dirty = false
 		Rebuild()
 	end
@@ -622,9 +650,28 @@ function Z.Refresh(scrolled)
 			row:SetScript("OnClick", function(self)
 				if self.data then Z.Pick(self.data.z) end
 			end)
+			row:SetScript("OnEnter", function(self)
+				local z = self.data and self.data.z
+				if not z then return end
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:AddLine(z.name, 1, 1, 1)
+				GameTooltip:AddLine(z.lo and ("Levels %s, worked out from its %s."):format(Levels(z), z.by or "mobs") or "Levels not known.", 0.8, 0.8, 0.8, true)
+				if z.quests[1] then
+					local a, h = 0, 0
+					for _, q in ipairs(z.quests) do
+						local s = DT.Quest.Side(q)
+						if s == "A" then a = a + 1 elseif s == "H" then h = h + 1 end
+					end
+					GameTooltip:AddLine(("%d quests: %d Alliance, %d Horde, %d for both or not told."):format(#z.quests, a, h, #z.quests - a - h), 0.8, 0.8, 0.8, true)
+				end
+				if z.rares[1] then GameTooltip:AddLine(("%d rare mobs."):format(#z.rares), 0.8, 0.8, 0.8) end
+				GameTooltip:Show()
+			end)
+			row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 			rows[i] = row
 		end
 		if row then
+			Untip(row)
 			row.data = d or nil
 			row:SetShown(d and true or false)
 			if d then
@@ -639,6 +686,8 @@ function Z.Refresh(scrolled)
 	sideButton.label:SetText(Z.db.side or "Any side")
 	-- the right-hand side
 	if not picked and Z.db.last and byName[Z.db.last] then picked = byName[Z.db.last] end
+	-- (the zones were worked out anew for another tab: the one picked is a table of the old ones)
+	if picked and byName[picked.name] ~= picked then picked = byName[picked.name] end
 	if picked then
 		local mine = UnitLevel and UnitLevel("player") or 0
 		right.title:SetText(picked.name)
@@ -728,7 +777,7 @@ local function Build(parent)
 		h.text:SetAllPoints()
 		h.text:SetJustifyH("LEFT")
 		h:SetScript("OnClick", function()
-			if sortCol == c then sortDesc = not sortDesc else sortCol, sortDesc = c, false end
+			if sortCol == c then sortDesc = not sortDesc else sortCol, sortDesc = c, c >= 4 end -- (counts begin with the largest)
 			Z.Refresh()
 		end)
 		heads[c] = h
@@ -787,6 +836,7 @@ local function Build(parent)
 	right.rows = {}
 	function MakeLine(i)
 		local row = CreateFrame("Button", nil, right)
+		row:RegisterForClicks("LeftButtonUp", "RightButtonUp") -- (the right one: Shift-right-click, an item's web page)
 		row:SetHeight(LINE_H)
 		row:SetPoint("TOPLEFT", 6, -46 - (i - 1) * LINE_H)
 		row:SetPoint("RIGHT", -6, 0)
@@ -809,8 +859,7 @@ local function Build(parent)
 			if not (d and d.item) then return end
 			GameTooltip:SetOwner(self, "ANCHOR_LEFT")
 			GameTooltip:SetHyperlink("item:" .. d.item)
-			if d.click then GameTooltip:AddLine("Click: where it comes from.", 0.5, 0.8, 1) end
-			GameTooltip:Show()
+			DT:ItemTipEnd(self, d.item, d.click and "Click: where it comes from." or nil)
 		end)
 		row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		return row
@@ -836,6 +885,7 @@ local function Build(parent)
 			if not Waiting() then dirty = true end
 			return
 		end
+		if Z.noZdb and GetTime() >= retryAt then retryAt = GetTime() + 10 Retry() end
 		if dropJob then
 			local ok, err = coroutine.resume(dropJob)
 			if not ok then DT:Debug("zone", "drops stopped: %s", tostring(err)) end
@@ -855,6 +905,8 @@ local function Show()
 	DT.Quest.Start()
 	DT.Item.Start() -- (for the names behind "valuable drops"; read in its own time)
 	linesStale = true -- (quests done, prices seen, nodes found since the last look)
+	dropsFor = {} -- (the dearest drops are worked out again: prices seen since)
+	Retry()
 	Z.Refresh()
 end
 
@@ -866,6 +918,10 @@ DT:RegisterModule("zone", {
 	tab = { id = "zone", title = "Zones", defaultOrder = 59, under = "world", create = Build, onShow = Show },
 	onEnable = function(mod)
 		Z.db = mod.db
+		-- (prices changed: said again at the next look; the dearest drops are worked out anew when the tab is shown,
+		-- not at every moment of an auction scan)
+		DT:On("DT_MARKET_UPDATE", function() linesStale = true end)
+		DT:On("DT_FAVS", function() linesStale, dirty = true, true end) -- (the stars before favourite items)
 	end,
 	selfTest = function(_, Try)
 		Try("zone tab", function() Z.Refresh() end)

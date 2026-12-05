@@ -25,7 +25,7 @@ local _, DT = ...
 local K = {}
 DT.Tracker = K
 
--- db.settings: on (off until asked for), tips (the tooltip on hovering the button)
+-- db.settings: on (off until asked for), locked (how it starts: unticked, hold Shift and drag), tips (the tooltip on hovering the button)
 -- db.name: what to target; db.mark: "ping" | "icon" | "none"; db.grow: "LEFT" | "CENTER" | "RIGHT" (the side
 -- that stays put while the button is as wide as its text); db.pos = { x, y } of that point on the screen
 
@@ -129,7 +129,9 @@ end
 
 -- the side it grows from: it stays where it is on the screen, only what holds it changes
 function K.SetGrow(grow)
-	if button and not Busy() and K.db.pos then K.db.pos = Anchor(grow) or K.db.pos end
+	-- (in a fight the button cannot be hung anew: the side is left as it is, or it would jump when the fight ends)
+	if button and Busy() then return DT:Print("Tracker: not in a fight. Pick the side again afterwards.") end
+	if button and K.db.pos then K.db.pos = Anchor(grow) or K.db.pos end
 	K.db.grow = grow
 	Changed()
 end
@@ -197,11 +199,8 @@ end
 local function MakeButton()
 	button = CreateFrame("Button", "DawnToolsTrackerButton", UIParent, "SecureActionButtonTemplate")
 	button:SetFrameStrata("MEDIUM")
-	button:SetClampedToScreen(true)
-	button:SetMovable(true)
 	-- (both: which of the two the game acts on is the player's own setting)
 	button:RegisterForClicks("AnyUp", "AnyDown")
-	button:RegisterForDrag("LeftButton")
 	button:SetAttribute("type1", "macro")
 	button:SetAttribute("shift-type1", "") -- (shift is for dragging: a shift-click does nothing)
 	-- Before each click, in the game's restricted code: have I a target? Then the macro that puts it back on
@@ -232,39 +231,14 @@ local function MakeButton()
 	button:SetScript("PostClick", function(_, which, down)
 		if which == "RightButton" and not down then StaticPopup_Show("DAWNTOOLS_TRACKER") end
 	end)
-	button:SetScript("OnDragStart", function(self)
-		GameTooltip:Hide()
-		if IsShiftKeyDown and IsShiftKeyDown() and not Busy() then
-			self:StartMoving()
-			self.moving = true
-		end
-	end)
-	button:SetScript("OnDragStop", function(self)
-		if not self.moving then return end
-		self.moving = false
-		self:StopMovingOrSizing()
-		K.db.pos = Anchor(K.db.grow) or K.db.pos
-		K.Apply()
-	end)
-	button:SetScript("OnEnter", function(self)
-		self.over = true
-		if not K.db.settings.tips then return end
-		if IsShiftKeyDown and IsShiftKeyDown() then return end -- (about to be dragged: the tooltip would be in the way)
-		GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-		GameTooltip:AddLine("Tracker")
-		GameTooltip:AddLine("Left-click: target it, and mark it if it is there.", 1, 1, 1)
-		GameTooltip:AddLine("Right-click: change the name.", 1, 1, 1)
-		GameTooltip:AddLine("Shift-drag: move.", 1, 1, 1)
-		GameTooltip:Show()
-	end)
-	button:SetScript("OnLeave", function(self)
-		self.over = false
-		GameTooltip:Hide()
-	end)
-	-- Shift pressed while the mouse is over it: the tooltip goes, to be out of the way of the drag
-	DT:On("MODIFIER_STATE_CHANGED", function(key, down)
-		if button.over and down == 1 and type(key) == "string" and key:find("SHIFT", 1, true) then GameTooltip:Hide() end
-	end)
+	-- Moving, the tooltip and the lock are the same on every tool (DT.Tools.Movable). It is a secure button: it takes
+	-- its clicks always (that is its job), and a drag under way when a fight starts is finished after it.
+	DT.Tools.Movable(button, { settings = function() return K.db.settings end, title = "Tracker", anchor = "ANCHOR_BOTTOM", secure = true,
+		lines = { "Left-click: target it, and mark it if it is there.", "Right-click: change the name." },
+		save = function(self)
+			K.db.pos = Anchor(K.db.grow) or K.db.pos
+			K.Apply()
+		end })
 	button:Hide()
 	K.button = button
 
@@ -300,11 +274,12 @@ end
 -- The Tracker sub-tab
 ---------------------------------------------------------------------------
 
-local onBox, tipBox, nameBox, markButton, growButton, note
+local onBox, lockBox, tipBox, nameBox, markButton, growButton, note
 
 function K.Refresh()
 	if not onBox then return end
 	onBox:SetChecked(K.db.settings.on and true or false)
+	lockBox:SetChecked(K.db.settings.locked and true or false)
 	tipBox:SetChecked(K.db.settings.tips and true or false)
 	if not nameBox:HasFocus() then nameBox:SetText(K.db.name or "") end
 	for _, m in ipairs(MARKS) do
@@ -332,7 +307,7 @@ local function Build(panel)
 	y = y - 20
 	Line("GameFontHighlightSmall", "A small button that holds a name. Left-click it: it targets that name as /tar would and, if it was there, "
 		.. "marks it for your group. If it was not there, your target stays what it was.\n"
-		.. "Right-click the button to change the name; hold Shift and drag to move it.")
+		.. "Right-click the button to change the name. To move it, untick Locked, then hold Shift and drag.")
 	y = y - 48
 	onBox = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
 	onBox:SetSize(22, 22)
@@ -342,12 +317,20 @@ local function Build(panel)
 	onLabel:SetText("Show the tracker")
 	onBox:SetScript("OnClick", function(self) K.Set("on", self:GetChecked()) end)
 	y = y - 24
+	lockBox = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+	lockBox:SetSize(22, 22)
+	lockBox:SetPoint("TOPLEFT", 4, y)
+	local lockLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	lockLabel:SetPoint("LEFT", lockBox, "RIGHT", 2, 0)
+	lockLabel:SetText("Locked (untick it to move the button: hold Shift and drag)")
+	lockBox:SetScript("OnClick", function(self) K.Set("locked", self:GetChecked()) end)
+	y = y - 24
 	tipBox = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
 	tipBox:SetSize(22, 22)
 	tipBox:SetPoint("TOPLEFT", 4, y)
 	local tipLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	tipLabel:SetPoint("LEFT", tipBox, "RIGHT", 2, 0)
-	tipLabel:SetText("Show the tooltip when hovering the tracker (what the clicks do)")
+	tipLabel:SetText("Show the tooltip when hovering the tracker (what the clicks do, how to move it)")
 	tipBox:SetScript("OnClick", function(self) K.Set("tips", self:GetChecked()) end)
 	K.tipBox = tipBox
 	y = y - 30
@@ -410,7 +393,7 @@ local function Build(panel)
 	y = y - 34
 	Line("GameFontHighlightSmall", "|cff888888The game lets no addon change a targeting button during a fight: a new name, mark or place set in "
 		.. "combat is taken up when it ends. Clicking the tracker works in combat.|r")
-	K.onBox, K.nameBox, K.markButton, K.growButton, K.reset, K.note = onBox, nameBox, markButton, growButton, reset, note
+	K.onBox, K.lockBox, K.nameBox, K.markButton, K.growButton, K.reset, K.note = onBox, lockBox, nameBox, markButton, growButton, reset, note
 end
 
 DT:RegisterModule("tracker", {
@@ -418,7 +401,7 @@ DT:RegisterModule("tracker", {
 	profile = { "name", "mark", "grow", "pos" }, -- (what of its saved table is how it is set up: goes with a profile)
 	title = "Tracker",
 	version = 1,
-	defaults = { on = false, tips = true },
+	defaults = { on = false, locked = true, tips = true },
 	onEnable = function(mod)
 		K.db = mod.db
 		local db = K.db
@@ -434,10 +417,7 @@ DT:RegisterModule("tracker", {
 		end)
 		DT:RegisterTool({ id = "tracker", title = "Tracker", order = 30, create = Build, onShow = K.Refresh,
 			active = function() return K.db.settings.on end })
-		if not SLASH_DAWNTOOLS_TRACKER1 then
-			SlashCmdList.DAWNTOOLS_TRACKER = function() DT.Tools.Open("tracker") end
-			SLASH_DAWNTOOLS_TRACKER1 = "/dttracker"
-		end
+		DT.Tools.Slash("TRACKER", "/dttracker", "tracker")
 		K.Apply()
 	end,
 	selfTest = function(_, Try)

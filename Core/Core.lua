@@ -4,7 +4,7 @@
 local ADDON, DT = ...
 _G.DawnTools = DT
 
-DT.VERSION = "0.61.0" -- keep in step with the .toc
+DT.VERSION = "0.62.1" -- keep in step with the .toc
 DT.LOGO = "Interface\\AddOns\\DawnTools\\logo"
 
 local DEFAULTS = {
@@ -453,7 +453,7 @@ local function Slash(input)
 			for _, tab in ipairs(mod.tabs or { mod.tab }) do tabs[#tabs + 1] = tab.id end
 		end
 		tabs[#tabs + 1] = "settings"
-		DT:Print("/dt (window) | /dt %s | /dt debug <%s> | /dt probe | /dt perf (what is slow) | /dt sync (guild messages: what goes out and comes in) | /dt selftest | /dt reset (window size and place)",
+		DT:Print("/dt (window) | /dt %s | /dt debug <%s> | /dt probe | /dt perf (what is slow) | /dt sync (guild messages: what goes out and comes in) | /dt selftest | /dt reset (window size and place) | /dt db (the game database) | /dt bis <item> | /dt <a tool's name>",
 			table.concat(tabs, " | /dt "), table.concat(DT.order, "|"))
 	end
 end
@@ -514,6 +514,11 @@ function DT.Favs.Toggle(item, name)
 	return favs[item] or false
 end
 
+-- before an item's name in a row: a gold star where it is a favourite, else nothing
+function DT.Favs.Star(item)
+	return DT.Favs.Is(item) and "|cffffd100*|r " or ""
+end
+
 -- the line for an item row's tooltip that says what an Alt-click does (by whether it is a favourite already)
 function DT.Favs.Hint(tip, item)
 	tip:AddLine(DT.Favs.Is(item) and "Alt-click: no longer a favourite." or "Alt-click: make it a favourite (the tab with the star lists them).", 0.5, 0.8, 1)
@@ -562,18 +567,38 @@ function DT:CompareTip(owner)
 	compared = owner
 	Compare()
 end
+
+-- The end of every item row's tooltip, the same on every tab: what a plain click does there (click: its words,
+-- or nil where it does nothing), what the held keys do, the favourite line; then it is shown and compared.
+-- Call it last, after the row's own lines.
+DT.ITEM_HINT = "Shift-click: link in chat. Shift-right-click: its web page. Ctrl-click: try it on. Hold Shift: compare."
+function DT:ItemTipEnd(owner, item, click)
+	if click then GameTooltip:AddLine(click, 0.5, 0.8, 1) end
+	GameTooltip:AddLine(DT.ITEM_HINT, 0.5, 0.8, 1, true)
+	DT.Favs.Hint(GameTooltip, item)
+	GameTooltip:Show()
+	self:CompareTip(owner)
+end
 -- (the row's tooltip is drawn anew, as the game does for an item in the bags: the lines that wait for Shift,
 -- our "Used in N recipes" (Market/UI.lua) and other addons', are written out then; the row's own drawing
 -- compares again)
 DT:On("MODIFIER_STATE_CHANGED", function(key)
 	if key ~= "LSHIFT" and key ~= "RSHIFT" then return end
-	local enter = compared and GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(compared) and compared.GetScript and compared:GetScript("OnEnter")
+	-- (shown, too: a tooltip hidden as the mouse left may still name the row as its owner)
+	local enter = compared and GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(compared) and (not GameTooltip.IsShown or GameTooltip:IsShown())
+		and compared.GetScript and compared:GetScript("OnEnter")
 	if enter then pcall(enter, compared) else Compare() end
 end)
 
 -- the game's own link of an item (as the game writes it once it knows the item; else a plain one)
 -- a click on an item's row, on any tab: true when a held key took it (Shift: its link, Alt: a favourite, Ctrl: tried on)
 function DT:ItemClick(id, name, button)
+	-- (a row that keeps no name: the game's, where it knows the item)
+	if not name then
+		local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+		local ok, known = pcall(function() return get(id) end)
+		name = ok and type(known) == "string" and known or nil
+	end
 	name = name or ("item " .. id)
 	return self:LinkClick(button, self:GameItemLink(id, name), name, self:ItemLink(id), id)
 end
@@ -720,7 +745,7 @@ StaticPopupDialogs.DAWNTOOLS_SHARE = {
 		.. "its other professions; what a quest gave you and the level you were; what a boss dropped and how often you "
 		.. "looted it; what you catch fishing, and where; the stats the game gave you of gear; and what you loot or meet that nobody knew, under a random number.\n\n"
 		.. "Nothing else is sent, and you can switch it off at any time: /dt settings.",
-	button1 = "Share", button2 = "Not now",
+	button1 = "Share", button2 = "No", -- (it is not asked again: the switch on the Settings tab is where to change one's mind)
 	OnAccept = function() DT:SetSharing(true) end,
 	-- (only a real no: a popup pushed aside by another one asks again next time)
 	OnCancel = function(_, _, reason)

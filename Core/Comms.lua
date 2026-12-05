@@ -2,7 +2,8 @@
 -- Guild messages for every module, under one prefix. A message is
 --   module \t kind \t protocol version \t flag \t payload        flag "z" = payload deflated, "-" = plain
 -- The core's own HELLO says who has the addon; modules add a summary to it and get the others' summaries.
--- Everything goes to GUILD, never a whisper: a message meant for one member names them in its payload.
+-- Everything here goes to GUILD, never a whisper: a message meant for one member names them in its payload.
+-- (The game database is the one thing whispered, member to member: Core/DBSync.lua.)
 
 local _, DT = ...
 local Comms = { peers = {}, PROTO = 1 }
@@ -80,6 +81,8 @@ end
 
 -- bulk: deflated and sent at low priority. Returns whether it went out.
 function Comms:Send(module, kind, payload, bulk)
+	-- (the one switch, asked here too: a message a module put off a few seconds does not go out after it was turned off)
+	if not DT:Shares() then return false end
 	local why = self:Why()
 	if why then
 		stats.blocked, stats.why = stats.blocked + 1, why

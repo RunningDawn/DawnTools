@@ -13,6 +13,9 @@
 -- three), less my hit. Not in "Hit": two weapons (19% more misses), the enemy's dodge and parry, spells.
 -- The character pane's armor tooltip says the armor number against my own level, to hold it against.
 -- ponytail: no size setting (FPS has one): add when somebody wants it bigger.
+-- Hold Shift and drag to move it, as every on-screen tool (DT.Tools.Movable); locked (how it starts) it cannot be moved.
+-- What takes a gear scan or a talent read (the plan, the defense the sheet lacks) is worked out once and kept until
+-- gear, talents, level or the BiS pick change, or 5 seconds pass (Fresh); the live numbers are read at each redraw.
 --
 -- Since 0.59.0 it is the Stats pane (the module keeps its name, "mitigation", for what is saved). What it shows
 -- is what my spec cares about (G.Recommended): the spec is the one picked on the BiS tab for this character,
@@ -49,6 +52,25 @@ local GROUPS = { "mit", "melee", "ranged", "spell", "attr" }
 local AUTO = { WARRIOR = "m", ROGUE = "m", HUNTER = "mr", PALADIN = "ms", SHAMAN = "ms", DRUID = "ms", MAGE = "s", WARLOCK = "s", PRIEST = "s" }
 local LETTER = { melee = "m", ranged = "r", spell = "s" }
 local f, ticks
+
+-- What costs a scan, kept: dropped when something it rests on changes (the events at the bottom, a pick on the BiS
+-- tab, my own choice of lines) or when it is 5 seconds old.
+local cache = {}
+local function Drop() cache = {} end
+G.Drop = Drop
+local function Fresh()
+	local now, B = GetTime and GetTime() or 0, DT.Bis
+	local pick = B and B.db and B.db.pick and B.me and B.db.pick[B.me]
+	if cache.at and (now - cache.at >= (G.keep or 5) or cache.pick ~= pick) then cache = {} end -- (G.keep: for a test to set)
+	if not cache.at then cache.at, cache.pick = now, pick end
+	return cache
+end
+-- fn(...)'s answer (nil too), kept under key
+local function Kept1(key, fn, ...)
+	local c = Fresh()
+	if not c[key] then c[key] = { fn(...) } end
+	return c[key][1]
+end
 
 local function Num(fn, ...)
 	if type(fn) ~= "function" then return nil end
@@ -113,6 +135,9 @@ end
 
 -- What my spec cares about: { mit = the mitigation lines and the bar, lines = { [line] = true }, caps = { [stat] = its cap }, spec = the profile }
 function G.Recommended()
+	return Kept1("rec", G.Recommended0)
+end
+function G.Recommended0()
 	local p, picked = Spec()
 	local lines, caps, mit = {}, {}, true
 	if p then
@@ -143,7 +168,11 @@ end
 
 -- What is shown: what my spec cares about, or with "choose myself" the groups ticked, in full.
 function G.Plan()
-	local plan, me = G.Recommended(), Mine()
+	return Kept1("plan", G.Plan0)
+end
+function G.Plan0()
+	local plan, me = {}, Mine()
+	for k, v in pairs(G.Recommended()) do plan[k] = v end -- (a copy: the recommended one is kept as it is)
 	if me.override then
 		local show = me.show or {}
 		plan.mit, plan.lines = show.mit and true or false, {}
@@ -166,7 +195,7 @@ end
 
 -- Defense as the Skills pane lists it: the skill, what is on it for a while, and what gear and talents add.
 -- nil on a client without the pane's functions, or with the line folded away under its heading.
-local function SkillDefense()
+local function SkillDefense0()
 	if type(GetSkillLineInfo) ~= "function" then return nil end
 	for i = 1, Num(GetNumSkillLines) or 0 do
 		local ok, name, header, _, rank, temp, bonus = pcall(GetSkillLineInfo, i)
@@ -175,6 +204,8 @@ local function SkillDefense()
 		end
 	end
 end
+
+local function SkillDefense() return Kept1("skill", SkillDefense0) end
 
 -- the old game's share of a physical hit that armor takes off, in percent
 function G.Armor(armor, level)
@@ -220,14 +251,22 @@ function G.Read(resist, want)
 	r.def = Kept("def", skill and skill + (bonus or 0) or SkillDefense()) -- (the skill and what gear adds to it)
 	-- (a sheet that leaves the talents' defense out: added, as on the BiS tab)
 	if r.def and DT.Bis and DT.Bis.TalentLeft then
-		local ok, more = pcall(DT.Bis.TalentLeft, r.def)
-		if ok and type(more) == "number" then r.def = r.def + more end
+		local c = Fresh()
+		local m = c.more
+		if not (m and m.def == r.def) then -- (it rests on the defense it is given: asked again only when that is another number)
+			local ok, more = pcall(DT.Bis.TalentLeft, r.def)
+			m = { def = r.def, v = ok and type(more) == "number" and more or nil }
+			c.more = m
+		end
+		if m.v then r.def = r.def + m.v end
 	end
 	-- (a client that says it neither way: five a level and the defense on what I wear now, as BiS reads
-	-- the gear. Talents, enchants and buffs are not in it. Not there while BiS is off)
+	-- the gear, with its enchants and my talents. Buffs are not in it. Not there while BiS is off)
 	if not r.def and DT.Bis and DT.Bis.WornDefense then
-		local ok, def = pcall(DT.Bis.WornDefense)
-		r.def = ok and type(def) == "number" and def or nil
+		r.def = Kept1("worn", function()
+			local ok, def = pcall(DT.Bis.WornDefense)
+			return ok and type(def) == "number" and def or nil
+		end)
 	end
 	r.miss = math.max(0, 5 + ((r.def or mine * 5) - vs * 5) * 0.04)
 	r.dodge, r.parry, r.block = Kept("dodge", Num(GetDodgeChance)) or 0, Kept("parry", Num(GetParryChance)) or 0, Kept("block", Num(GetBlockChance)) or 0
@@ -286,7 +325,7 @@ local function Draw()
 			end
 		end
 	end
-	local function Int(n) return n and ("%d"):format(n) or nil end
+	local function Int(n) return n and ("%.0f"):format(n) or nil end -- (to the nearest: "%d" cut 36.9 to 36)
 	local function Of(text, cap) return text and cap and (text .. " / " .. ("%g"):format(cap)) or text end -- (against its cap)
 	if plan.mit then
 		local roll = { { "All", Pct(r.all) } }
@@ -305,7 +344,7 @@ local function Draw()
 	Group({ { "Spell power", L.sp and Int(r.sp) }, { "Healing", L.heal and r.heal and (r.heal ~= r.sp or not L.sp) and Int(r.heal) or nil },
 		{ "Spell crit", L.scrit and r.scrit and Pct(r.scrit) },
 		{ "Spell hit", L.shit and r.shit and (caps.shit or r.shit > 0) and Of(("+%.1f"):format(r.shit), caps.shit) or nil },
-		{ "Mana / 5s", L.mp5 and r.mp5 and (r.mp5c and r.mp5c ~= r.mp5 and ("%d (%d)"):format(r.mp5, r.mp5c) or Int(r.mp5)) or nil } }, true)
+		{ "Mana / 5s", L.mp5 and r.mp5 and (r.mp5c and r.mp5c ~= r.mp5 and (Int(r.mp5) .. " (" .. Int(r.mp5c) .. ")") or Int(r.mp5)) or nil } }, true)
 	local attrs = {}
 	for _, a in ipairs(ATTR) do attrs[#attrs + 1] = { a[2], L[a[1]] and Int((r.attr or {})[a[1]]) } end
 	Group(attrs, true)
@@ -361,7 +400,7 @@ function G.Apply()
 	if unlocked then f:SetBackdropColor(0.2, 0.6, 1, 0.3) else f:SetBackdropColor(0, 0, 0, 0.55) end
 	f:SetBackdropBorderColor(0, 0, 0, unlocked and 0.9 or 0.55)
 	f.name:SetShown(unlocked)
-	f:EnableMouse(unlocked)
+	DT.Tools.Sync(f)
 	f:SetShown(s.on and true or false)
 	if s.on then Draw() end
 	-- (the groups' ticks say what is shown; they are mine to change only with "choose myself")
@@ -383,7 +422,13 @@ function G.Apply()
 	end
 end
 
+function G.Reset()
+	G.db.pos = nil
+	G.Apply()
+end
+
 function G.Set(key, on)
+	Drop() -- (my own choice of lines changes what is shown)
 	if key == "override" then
 		local me = Mine()
 		-- (the first time: my own choice begins as what was recommended)
@@ -407,10 +452,7 @@ end
 local function MakeFrame()
 	f = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
 	f:SetFrameStrata("HIGH")
-	f:SetClampedToScreen(true)
-	f:SetMovable(true)
 	f:SetSize(BAR + 126, 100)
-	f:RegisterForDrag("LeftButton")
 	-- (the tooltip's ground and border: its corners are round)
 	f:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
 		edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
@@ -442,13 +484,13 @@ local function MakeFrame()
 	f.vs:SetShadowOffset(1, -1)
 	f.name = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	f.name:SetPoint("BOTTOM", f, "TOP", 0, 4)
-	f.name:SetText("Stats (drag)")
-	f:SetScript("OnDragStart", function(self) if not G.db.settings.locked then self:StartMoving() end end)
-	f:SetScript("OnDragStop", function(self)
-		self:StopMovingOrSizing()
-		local point, _, relative, x, y = self:GetPoint(1)
-		G.db.pos = { point, relative, x, y }
-	end)
+	f.name:SetText("Stats (Shift and drag)")
+	DT.Tools.Movable(f, { settings = function() return G.db.settings end, title = "Stats",
+		lines = { "Your armor, miss, dodge, parry and block, and the numbers your spec cares about." },
+		save = function(self)
+			local point, _, relative, x, y = self:GetPoint(1)
+			G.db.pos = { point, relative, x, y }
+		end })
 	local idle = 0
 	DT.OnUpdate(f, "tool: Mitigation", function(_, dt) -- (runs only while it is shown)
 		idle = idle + (dt or 0)
@@ -492,7 +534,8 @@ local function Build(panel)
 		y = y - 24
 	end
 	Tick("on", "Show the stats pane")
-	Tick("locked", "Locked (unticked: drag it)")
+	Tick("locked", "Locked (untick it to move the pane: hold Shift and drag)")
+	Tick("tips", "Show the tooltip when hovering the pane (how to move it)")
 	Tick("resist", "Resistances too: what each takes off a spell of its school, on average")
 	y = y - 4
 	local spec = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -520,6 +563,13 @@ local function Build(panel)
 	Line("GameFontDisableSmall", "A stat your spec has a cap for is shown against it (425 / 440). The numbers are the game's own, as your character pane has them; one this game does not give is left out.", 26)
 	Line("GameFontDisableSmall", "Spells go past armor, dodge, parry and block. In a fight the game tells an addon none of your numbers: they stay as they were before it (the widget says so), "
 		.. "and only what depends on the enemy's level moves. Defense is read from your Skills pane; where the game does not give that to an addon, it is your level's and your gear's, without talents, enchants and buffs.", 44)
+	y = y - 4
+	local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+	reset:SetSize(130, 20)
+	reset:SetPoint("TOPLEFT", 8, y)
+	reset:SetText("Reset position")
+	reset:SetScript("OnClick", G.Reset)
+	G.reset = reset
 	G.ticks = ticks
 	G.Apply()
 end
@@ -529,12 +579,18 @@ DT:RegisterModule("mitigation", {
 	profile = { "pos" }, -- (what of its saved table is how it is set up: goes with a profile)
 	title = "Stats",
 	version = 1,
-	defaults = { on = false, locked = false, resist = false },
+	defaults = { on = false, locked = true, tips = true, resist = false },
 	onEnable = function(mod)
 		G.db = mod.db
 		MakeFrame()
 		DT:RegisterTool({ id = "mitigation", title = "Stats", order = 26, create = Build, onShow = G.Apply,
 			active = function() return G.db.settings.on end })
+		-- (what is kept of gear, talents and the plan is read anew when any of them changes)
+		for _, event in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "PLAYER_TALENT_UPDATE", "CHARACTER_POINTS_CHANGED", "PLAYER_LEVEL_UP" }) do
+			DT:On(event, Drop)
+		end
+		DT:On("UNIT_INVENTORY_CHANGED", function(unit) if unit == "player" then Drop() end end)
+		DT.Tools.Slash("STATS", "/dtstats", "mitigation")
 		G.Apply()
 	end,
 	selfTest = function(_, Try)

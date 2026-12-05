@@ -253,6 +253,38 @@ end
 -- ponytail: the worn one only. One of the same number in the bags with another suffix reads as the worn one.
 B.suffixed = {}
 local byLink = {}
+-- a link's tooltip, line by line; nil where the game gives none
+function B.TipLines(link)
+	if not (C_TooltipInfo and C_TooltipInfo.GetHyperlink) then return nil end
+	local fine, data = pcall(C_TooltipInfo.GetHyperlink, link)
+	if not (fine and type(data) == "table" and type(data.lines) == "table") then return nil end
+	local lines = {}
+	for _, line in ipairs(data.lines) do
+		if TooltipUtil and TooltipUtil.SurfaceArgs then pcall(TooltipUtil.SurfaceArgs, line) end
+		if type(line.leftText) == "string" and not (issecretvalue and issecretvalue(line.leftText)) then lines[#lines + 1] = line.leftText end
+	end
+	return lines
+end
+
+-- What the enchant on a worn item gives (the second number of its link: not 0): the lines its tooltip has that
+-- the same item's without the enchant lacks, read as BL.Enchant reads them. {} for none; nil while the game has
+-- not loaded it (more than two lines apart: one of the two tooltips is not whole yet). Kept per link.
+B.enchKept = {}
+function B.EnchOf(link)
+	if (tonumber(link:match("item:%-?%d+:(%d+)")) or 0) == 0 then return {} end
+	if B.enchKept[link] then return B.enchKept[link] end
+	local with, without = B.TipLines(link), B.TipLines((link:gsub("(item:%-?%d+:)%d+", "%10", 1)))
+	if not (with and without and with[1]) then return nil end
+	local has, new = {}, {}
+	for _, line in ipairs(without) do has[line] = true end
+	for _, line in ipairs(with) do
+		if not has[line] then new[#new + 1] = line end
+	end
+	if #new > 2 then return nil end
+	B.enchKept[link] = BL.Enchant(new)
+	return B.enchKept[link]
+end
+
 function B.Item(id)
 	local link = B.suffixed[id]
 	local it = ItemOf(id)
@@ -260,17 +292,7 @@ function B.Item(id)
 	if byLink[link] then return byLink[link] end
 	local get = (C_Item and C_Item.GetItemStats) or GetItemStats
 	local ok, stats = pcall(function() return get and get(link) end)
-	local lines
-	if C_TooltipInfo and C_TooltipInfo.GetHyperlink then
-		local fine, data = pcall(C_TooltipInfo.GetHyperlink, link)
-		if fine and type(data) == "table" and type(data.lines) == "table" then
-			lines = {}
-			for _, line in ipairs(data.lines) do
-				if TooltipUtil and TooltipUtil.SurfaceArgs then pcall(TooltipUtil.SurfaceArgs, line) end
-				if type(line.leftText) == "string" and not (issecretvalue and issecretvalue(line.leftText)) then lines[#lines + 1] = line.leftText end
-			end
-		end
-	end
+	local lines = B.TipLines(link)
 	if not (ok and type(stats) == "table" and next(stats)) and not lines then return it end -- (not loaded yet: the bare item for now)
 	local mine = {}
 	for k, v in pairs(it) do mine[k] = v end
@@ -604,6 +626,7 @@ end
 -- Points spent in each talent tree, in the game's order. Which of these this client has is not known before it
 -- is seen: every call is guarded, and a client that has none of them gives an empty list.
 local function Points()
+	if B.pts then return B.pts end -- (kept until the talents change: see the events at the bottom)
 	local get = GetTalentTabInfo or (C_SpecializationInfo and C_SpecializationInfo.GetTalentTabInfo)
 	local points, any = {}, false
 	if type(get) == "function" then
@@ -618,6 +641,7 @@ local function Points()
 		local at = Num(GetSpecialization) or Num(C_SpecializationInfo and C_SpecializationInfo.GetSpecialization)
 		if at and at >= 1 then points[math.floor(at)] = 1 end
 	end
+	B.pts = any and points or nil
 	return points
 end
 
@@ -668,7 +692,9 @@ function B.Profile()
 		for _, name in ipairs(hands) do
 			if name ~= "dw" then out[#out + 1], has[name] = name, true end
 		end
-		for _, name in ipairs({ "2h", "shield", "held" }) do
+		-- (a profile of two weapons and nothing else: any other way to hold them, until two can be wielded. One
+		-- that names its own, a paladin's two-hander or shield, keeps to those.)
+		for _, name in ipairs(out[1] and {} or { "2h", "shield", "held" }) do
 			if not has[name] then out[#out + 1] = name end
 		end
 		hands = out
@@ -722,6 +748,26 @@ local function Stale()
 end
 B.Want = function() if dirty then wanted = true Arm() end end -- (a tooltip wants a state that is not stale)
 B.Stale = Stale
+-- What a bag change could matter by: what I wear, and the wearable items in the bags and the bank (as Inventory last saw
+-- them) with how many; as one text, the same text where nothing that may be worn moved (junk sold, a potion drunk).
+function B.BagKey()
+	local Inv = DT.Inventory
+	local mine = Inv and Inv.db and Inv.db.chars and Inv.db.chars[Inv.me]
+	local out = {}
+	for _, bag in ipairs({ mine and mine.bags or {}, mine and mine.bank or {} }) do
+		for id, n in pairs(bag) do
+			local it = items[id]
+			if it == nil and B.db and B.db.facts then it = B.db.facts[id] end
+			if it ~= false then out[#out + 1] = id .. "x" .. n end -- (not gear: left out; not known yet: in)
+		end
+	end
+	for _, row in ipairs(ROWS) do
+		local id = GetInventoryItemID and GetInventoryItemID("player", row[4])
+		if type(id) == "number" then out[#out + 1] = "w" .. id end
+	end
+	table.sort(out)
+	return table.concat(out, ",")
+end
 
 -- Locks: an item kept in a row (ROWS) by hand, for the sets to compare; per character and spec, kept over a /reload
 local LOCKED = "|cffffd100[L]|r "
@@ -768,8 +814,9 @@ function B.Edit(word, field, value)
 		local cap = type(edit.caps[word]) == "table" and edit.caps[word] or {}
 		cap[field] = value
 		edit.caps[word] = cap
-		-- (the cap emptied: back to the default, as the weights are)
+		-- (the cap emptied: back to the default, as the weights are; 0: no cap for this stat, where the profile has one)
 		if field == "cap" and not value then edit.caps[word] = nil end
+		if field == "cap" and value == 0 then edit.caps[word] = raw.caps[word] and false or nil end
 		if type(edit.caps[word]) == "table" and not next(edit.caps[word]) then edit.caps[word] = nil end -- (back to the default)
 	end
 	B.db.edit[raw.id] = (next(edit.w) or next(edit.caps)) and edit or nil -- (nothing changed any more: nothing kept)
@@ -802,6 +849,7 @@ function B.Sheet()
 	local points = Num(GetExpertise)
 	s.exp = Num(GetExpertisePercent) or (points and points * 0.25) or rating(CR_EXPERTISE or 24)
 	s.dodge, s.parry, s.block, s.crit = Num(GetDodgeChance), Num(GetParryChance), Num(GetBlockChance), Num(GetCritChance)
+	s.scrit = Num(GetSpellCritChance, 2) -- (the holy school's: the game's own number for "spell crit")
 	s.bv = Num(GetShieldBlock)
 	for i, word in ipairs({ "str", "agi", "sta", "int", "spi" }) do
 		local _, value = Num(UnitStat, "player", i)
@@ -821,10 +869,11 @@ local function StatsAt(it, r)
 	return s
 end
 
--- what I wear: [row] = item number; and its summed stats, or nil while an item of it is not loaded yet
+-- what I wear: [row] = item number; and its summed stats, or nil while an item of it is not loaded yet.
+-- B.ench = what the enchants on it give, summed: apart from the gear, as an enchant is not the item's own.
 local function Worn()
 	local cur, gear, whole = {}, {}, true
-	B.suffixed = {}
+	B.suffixed, B.ench = {}, {}
 	for r, row in ipairs(ROWS) do
 		local id = GetInventoryItemID and GetInventoryItemID("player", row[4])
 		if type(id) == "number" then
@@ -832,7 +881,10 @@ local function Worn()
 			-- (a random suffix: the sixth number after the item number in its link, not 0)
 			local link = GetInventoryItemLink and GetInventoryItemLink("player", row[4])
 			local suffix = type(link) == "string" and link:match("item:%-?%d+:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:(%-?%d+)")
-			if suffix and suffix ~= "0" then B.suffixed[id] = link end
+			-- (its stats without the enchant on it: that is counted apart)
+			if suffix and suffix ~= "0" then B.suffixed[id] = (link:gsub("(item:%-?%d+:)%d+", "%10", 1)) end
+			local ench = type(link) == "string" and B.EnchOf(link)
+			if ench then BL.Add(B.ench, ench) end
 			local it = B.Item(id)
 			if it == nil or (it and it.partial) then whole = false end
 			if it then BL.Add(gear, StatsAt(it, r)) end
@@ -933,28 +985,31 @@ end
 function B.TalentLeft(def)
 	local _, gear = Worn()
 	local t = B.TalentDef()
-	return def - Level() * 5 - (gear.def or 0) < t and t or 0
+	return def - Level() * 5 - (gear.def or 0) - (B.ench.def or 0) < t and t or 0
 end
 
 -- For the Mitigation tool, on a client that does not say the defense: five a level and what is on the gear I wear
 -- now, read anew at every call (in a fight too: a shield or weapon changed there counts at once).
--- ponytail: enchants and buffs that add defense are not in it: nothing on this client says them.
+-- ponytail: buffs that add defense are not in it: nothing on this client says them.
 function B.WornDefense()
 	local _, gear = Worn()
-	return Level() * 5 + (gear.def or 0) + B.TalentDef()
+	return Level() * 5 + (gear.def or 0) + (B.ench.def or 0) + B.TalentDef()
 end
 
 -- The capped stats without gear. Kept per character, as it cannot be read in a fight.
-local BASED = { "def", "hit", "shit", "exp" }
+-- ponytail: crit, dodge and parry also move with agility on the sheet, so their "without gear" follows the gear worn;
+-- a cap typed for one of them is as good as that figure.
+local BASED = { "def", "hit", "shit", "exp", "crit", "scrit", "dodge", "parry", "block" }
 local function Base(gear)
 	local kept = B.db.base[B.me]
 	if not gear or Fight() then return kept end
 	local sheet, base = B.Sheet(), {}
 	for _, word in ipairs(BASED) do
-		if sheet[word] then base[word] = sheet[word] - (gear[word] or 0) end
+		-- (a stat the sheet does not say: what the enchants I wear give of it)
+		base[word] = sheet[word] and sheet[word] - (gear[word] or 0) or B.ench[word]
 	end
-	-- (a client that does not say the defense: what the level gives)
-	base.def = base.def or Level() * 5
+	-- (a client that does not say the defense: what the level gives, and the enchants)
+	if not sheet.def then base.def = Level() * 5 + (B.ench.def or 0) end
 	B.db.base[B.me] = base
 	return base
 end
@@ -1028,15 +1083,6 @@ end
 -- The sets
 ---------------------------------------------------------------------------
 
-local function Key(pick)
-	if not pick.key then
-		local ids = { unpack(pick.ids) }
-		table.sort(ids)
-		pick.key = table.concat(ids, "+")
-	end
-	return pick.key
-end
-
 -- picks laid out by row; two rings or trinkets stay where the same one is worn now
 local function Lay(picks, cur)
 	local out = {}
@@ -1088,9 +1134,9 @@ local function Sig(s, mine)
 	table.sort(words)
 	for _, word in ipairs(words) do
 		local c = p.caps[word]
-		out[#out + 1] = word .. "=" .. tostring(p.w[word]) .. (c and ("/" .. tostring(c.cap) .. "/" .. tostring(c.over) .. "/" .. tostring(c.hard)) or "")
+		out[#out + 1] = word .. "=" .. tostring(p.w[word]) .. (c and ("/" .. tostring(c.cap) .. "/" .. tostring(c.over) .. "/" .. tostring(c.hard) .. "/" .. tostring(c.buff)) or "")
 	end
-	for _, word in ipairs({ "def", "hit", "shit", "exp" }) do out[#out + 1] = ("%.2f"):format(s.base[word] or 0) end
+	for _, word in ipairs(BASED) do out[#out + 1] = ("%.2f"):format(s.base[word] or 0) end
 	for r = 1, mine and 0 or #ROWS do out[#out + 1] = tostring(s.cur[r] or 0) .. (B.suffixed[s.cur[r] or 0] or "") end
 	for _, list in ipairs(mine and { s.own } or { s.own, s.all or {} }) do
 		out[#out + 1] = "|"
@@ -1151,7 +1197,7 @@ function B.Compute()
 	-- defense, than the talent gives. ponytail: enchants worn that give that much of the stat would hide it)
 	s.talents = not s.foreign and B.Talents(prof.id) or nil
 	for word, n in pairs(s.talents and s.talents.s or {}) do
-		if (own[word] or 0) - (word == "def" and Level() * 5 or 0) < n then s.base[word] = (s.base[word] or 0) + n end
+		if (own[word] or 0) - (word == "def" and Level() * 5 or 0) - (B.ench[word] or 0) < n then s.base[word] = (s.base[word] or 0) + n end
 	end
 	-- (at the last level: what consumables and buffs give a capped stat, as typed on the Weights view)
 	if s.who.level >= B.MAX_LEVEL then
@@ -1499,18 +1545,16 @@ local function ClassColor(class)
 	return 1, 0.82, 0
 end
 
+-- the item's own tooltip, to which a row adds its lines and then ends with DT:ItemTipEnd
 local function ShowItem(owner, id, anchor)
 	GameTooltip:SetOwner(owner, anchor or "ANCHOR_RIGHT")
 	GameTooltip:SetHyperlink("item:" .. id)
-	GameTooltip:Show()
-	DT:CompareTip(owner)
 end
 
 -- a click on an item, as on any item row: with Shift its link, with Alt a favourite. True when it was one of those.
 local function ItemClick(id, button)
 	local it = B.Item(id)
-	local name = it and it.name or ("item " .. id)
-	return DT:LinkClick(button, DT:GameItemLink(id, name), name, DT:ItemLink(id), id)
+	return DT:ItemClick(id, it and it.name, button)
 end
 
 -- a cell that shows an item: hover for its tooltip, click as on any item row
@@ -1523,15 +1567,12 @@ local function ItemCell(parent)
 	b:SetScript("OnEnter", function(self)
 		if not self.id then return end
 		ShowItem(self, self.id)
-		-- (a quest reward: where the quest is picked up, in full, and what a click does)
-		for _, text in ipairs(self.swap or {}) do GameTooltip:AddLine(text, 1, 1, 1, true) end -- (a piece of a set: what it does to the set I wear)
+		-- (the Upgrades row's source, in four facts)
+		for _, text in ipairs(self.facts or {}) do GameTooltip:AddLine(text, 1, 1, 1, true) end
 		if self.lock then GameTooltip:AddLine(self.locked and "Right-click: unlock" or "Right-click: lock in this slot (the sets keep it)", 0.6, 0.6, 0.6) end
-		GameTooltip:Show()
-		if self.quest then
-			if self.note then GameTooltip:AddLine(self.note, 1, 1, 1, true) end
-			GameTooltip:AddLine("Click: a waypoint to where the quest is picked up", 0.6, 0.6, 0.6)
-			GameTooltip:Show()
-		end
+		-- (a quest reward: where the quest is picked up, in full, and what a click does)
+		if self.quest and self.note then GameTooltip:AddLine(self.note, 1, 1, 1, true) end
+		DT:ItemTipEnd(self, self.id, self.quest and "Click: a waypoint to where the quest is picked up" or nil)
 	end)
 	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	b:SetScript("OnClick", function(self, button)
@@ -1947,7 +1988,7 @@ function B.NeedLevel(id, it)
 	local e = c and c.entry[id]
 	return BL.LevelFor(e and e.ilvl or 0, B.MAX_LEVEL)
 end
-function B.Forget() otherSide, fromRaid, questAt, B.wheres = {}, {}, {}, {} end -- (Recalculate: asked anew)
+function B.Forget() otherSide, fromRaid, questAt, B.wheres, B.srcs, B.rankKept = {}, {}, {}, {}, {}, nil end -- (Recalculate: asked anew)
 function Pool(who)
 	local c = Catalog()
 	if not c then return {} end
@@ -2044,9 +2085,6 @@ function B.Why(arg)
 	end
 end
 
--- Two rings, two trinkets: the row of the other one
-local PAIR = { [11] = 12, [12] = 11, [13] = 14, [14] = 13 }
-
 -- Every usable item for a row, the most worth to this spec first, as the worn one stands among them: { above = the
 -- best `above` that beat it, more = how many beat it that are not listed, worn = its row or nil, below = the best
 -- `below` of the rest, none = no one of them, ref = the row whose item is the one to beat, blocked = a two-hander
@@ -2067,6 +2105,9 @@ function B.Rank(r, above, below)
 	local s = state
 	if not s then return nil end
 	above, below = above or 500, below or 4
+	-- (the same slot of the same working out: kept, so that scrolling does not weigh every item again)
+	local kept = B.rankKept
+	if kept and kept.s == s and kept.gen == gen and kept.r == r and kept.above == above and kept.below == below then return kept.out end
 	local function W(at) return s.cur[at] and Worth(s, s.curGear, s.cur[at], s.cur[at], at) or 0 end
 	-- (two rings, two trinkets: each row against what is worn in it. What is worn in the other is not one to get: see "on")
 	local ref = r
@@ -2106,6 +2147,7 @@ function B.Rank(r, above, below)
 			out.below[#out.below + 1] = c
 		end
 	end
+	B.rankKept = { s = s, gen = gen, r = r, above = above, below = below, out = out }
 	return out
 end
 
@@ -2260,8 +2302,8 @@ local function Slot(f, r)
 		if id then
 			if not self.id then GameTooltip:SetOwner(self, "ANCHOR_RIGHT") end
 			GameTooltip:AddLine(("Locked: %s. Right-click: unlock"):format(Name(id)), 1, 0.82, 0, true)
-			GameTooltip:Show()
 		end
+		if self.id then DT:ItemTipEnd(self, self.id, "Click: the items for this slot") elseif id then GameTooltip:Show() end
 	end)
 	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	b:SetScript("OnClick", function(self, button)
@@ -2349,6 +2391,7 @@ local function DrawSlot(b, r, s)
 	-- (another class looked at: the list's set is what there is to show)
 	local shown = cur or (s.foreign and bis) or nil
 	local it = shown and B.Item(shown)
+	if b.id ~= (shown or bis or best) and GameTooltip.IsOwned and GameTooltip:IsOwned(b) then GameTooltip:Hide() end
 	b.id = shown or bis or best
 	b.sel:SetShown(picked == r)
 	b.icon:SetTexture(it and it.icon or EMPTY_ART)
@@ -2375,9 +2418,10 @@ local function DrawGear(f, s)
 	if w < LEFT_W + 120 then return end -- (not laid out yet)
 	-- along the top: how far along, the caps (one height, label left and value right, the fill by state), the stats that count
 	gear.progress.width = LEFT_W - 6
+	local left = B.Left() -- (once a draw: it counts the whole catalog while the loader runs)
 	if s.foreign then
 		gear.progress:Set(0, "gold", s.bis and ("%s: %s"):format(s.list and "Best pre-raid set" or "Best set found", Fmt(s.bis.score))
-			or (B.Left() or 1) > 0 and "|cff888888Loading items...|r" or "|cff888888No gear found for this spec yet|r")
+			or (left or 1) > 0 and "|cff888888Loading items...|r" or "|cff888888No gear found for this spec yet|r")
 	elseif s.bis and s.bis.score > 0 then
 		local part = s.curScore / s.bis.score
 		gear.progress:Set(part, part >= 0.995 and "met" or "gold", ("%d%% of the recommended set%s"):format(math.floor(part * 100 + 0.5), s.list and "" or "  |cff888888(no pre-raid list yet)|r"))
@@ -2444,7 +2488,6 @@ local function DrawGear(f, s)
 	gear.redo:ClearAllPoints()
 	gear.redo:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -top)
 	gear.redo:SetShown(not s.foreign)
-	local left = B.Left()
 	local ready = left ~= nil
 	gear.note:SetText(B.err and ("|cffff4040Could not work out the sets: %s|r"):format(B.err:sub(1, 200)) or not ready and "reading the item list..." or left > 0 and ("%d items still to load, the best so far are shown..."):format(left)
 		or ("level %d, %s%s%s"):format(s.who.level, s.who.className, phase and (", " .. phase[2]:lower()) or "", s.at and (", worked out %s ago"):format(Ago(s.at)) or ""))
@@ -2526,6 +2569,7 @@ local function DrawGear(f, s)
 			l.item.text:ClearAllPoints()
 			l.item.text:SetPoint("TOPLEFT", l.item, "TOPLEFT", P.name, -3)
 			l.item.text:SetWidth(P.namew)
+			if l.item.id ~= (c and c.id or nil) and GameTooltip.IsOwned and GameTooltip:IsOwned(l.item) then GameTooltip:Hide() end
 			l.item.id = c and c.id or nil
 			l.item:SetShown(c and true or false)
 			l.item.text:SetText(c and Name(c.id) or "")
@@ -2547,7 +2591,7 @@ local function DrawGear(f, s)
 			l.item.locked = lrow and B.Locks()[lrow] == c.id or nil
 			l.item.lock = lrow and function() B.Lock(lrow, c.id) end or nil
 			-- (marks: locked here, and a piece of the recommended set)
-			if c then l.item.text:SetText((l.item.locked and LOCKED or "") .. (rec[c.id] and REC or "") .. Name(c.id)) end
+			if c then l.item.text:SetText((l.item.locked and LOCKED or "") .. (rec[c.id] and REC or "") .. DT.Favs.Star(c.id) .. Name(c.id)) end
 		end
 	end
 end
@@ -2557,7 +2601,8 @@ end
 ---------------------------------------------------------------------------
 
 -- Upgrades: the list's items I do not own, the one that gains the most first
-local up = { rows = {}, filter = "all" }
+-- (sort nil: the list's own order, what can be had now first and of that the biggest gain; a click on a heading sorts by it)
+local up = { rows = {}, filter = "all", desc = true }
 B.up = up
 -- the filter: where an upgrade is from. "all", a kind ("quest", "crafted", "vendor", "boe", "dungeon": any dungeon
 -- or raid), or "d:" .. a dungeon's name
@@ -2572,23 +2617,114 @@ function B.Passes(id, filter)
 	local kind = B.Kind(id) or "boe"
 	return kind == filter
 end
-local function Filtered(s)
-	if up.filter == "all" then return s.upg end
-	local out = {}
-	for _, u in ipairs(s.upg) do
-		if B.Passes(u.id, up.filter) then out[#out + 1] = u end
+-- the columns: { x, width (nil: to the right edge), justify, title, field of a row, font, what a click on the title sorts by }
+-- (the last four are the source as Craft shows it: how, the zone or dungeon, the mob's level, the mob. A window too
+-- narrow for them keeps one column, "source", and the four facts are in the row's tooltip)
+local UPCOLS = { { 4, 24, "RIGHT", "#", "n" }, { 32, 16, "LEFT", "" }, { 50, 170, "LEFT", "item", nil, nil, "name" },
+	{ 224, 110, "LEFT", "slot", "slot", "GameFontDisableSmall", "slot" }, { 338, 44, "RIGHT", "weight", "wt", nil, "wt" },
+	{ 386, 48, "RIGHT", "vs worn", "diff", nil, "diff" }, { 438, 50, "RIGHT", "%", "pct", "GameFontDisableSmall", "pct" },
+	{ 494, 60, "RIGHT", "set gain", "gain", nil, "gain" }, { 562, 58, "LEFT", "where", "from", nil, "from" },
+	{ 624, 104, "LEFT", "zone", "zone", nil, "zone" }, { 732, 26, "RIGHT", "lvl", "lvl", nil, "lvl" }, { 764, nil, "LEFT", "mob", "mob", nil, "mob" } }
+
+-- Where an upgrade is from, as Craft's columns say it: { tag (Quest, Crafted, Dungeon...), where (the one line, as
+-- the Gear view has it), zone, lvl (the mob's), mob (a quest: its name; else what makes or sells it), foe (only the
+-- other faction can get it), lines (for the tooltip), text (what the search looks in), nameL, fromL, mobL }.
+-- Kept for the session (Recalculate: asked anew): no redraw reads the game's data again.
+-- ponytail: the zone, level and mob are what Craft's source reading (DT.Food.Source) gives, one source an item.
+B.srcs = {}
+function B.Info(id)
+	local i = B.srcs[id]
+	if i then return i end
+	local it = B.Item(id)
+	local tag, where = B.SourceText(id)
+	local Dg, F = DT.Dungeon, DT.Food
+	local boss = B.Kind(id) == "dungeon" and Dg and Dg.DropOf and Dg.DropOf(id)
+	local ok, f = pcall(function() return F and F.Source and F.Source(id) end)
+	f = ok and type(f) == "table" and f or {}
+	local function Word(x) return type(x) == "string" and x or "" end
+	i = { tag = tag, where = where, zone = Word(f.zone), lvl = tonumber(f.level) or 0, mob = Word(f.mob) }
+	if boss then
+		local chance = boss.name ~= "Trash" and Dg.Chance and Dg.Chance(boss, id)
+		i.zone = boss.dungeon and boss.dungeon.name or i.zone
+		i.mob = (boss.name == "Trash" and "trash" or boss.name) .. (chance and (" |cff888888(%s%%)|r"):format(chance % 1 == 0 and ("%d"):format(chance) or ("%.1f"):format(chance)) or "")
+	elseif i.mob == "" and i.zone == "" then
+		i.mob = where -- (made, sold or dropped anywhere: the line says what makes or sells it)
 	end
+	local c = Catalog()
+	local e = c and c.entry[id]
+	if e then
+		if otherSide[id] == nil then otherSide[id] = select(2, pcall(B.OtherSide, e)) == true end
+		i.foe = otherSide[id] or nil
+	end
+	local function Plain(x) return (x:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+	i.lines = {}
+	for _, fact in ipairs({ { "Where", tag }, { "Zone", i.zone }, { "Level", i.lvl > 0 and tostring(i.lvl) or "" }, { "Mob", i.mob } }) do
+		if fact[2] ~= "" then i.lines[#i.lines + 1] = ("%s%s:|r %s"):format(GREY, fact[1], fact[2]) end
+	end
+	if i.foe and F and F.STAR_NOTE then i.lines[#i.lines + 1] = F.STAR_NOTE end
+	i.nameL, i.fromL, i.mobL = (it and it.name or ""):lower(), Plain(tag .. " " .. where):lower(), Plain(i.mob):lower()
+	i.text = i.nameL .. " " .. i.fromL .. " " .. i.zone:lower() .. " " .. i.mobL
+	if it and not where:find("reading the quests", 1, true) then B.srcs[id] = i end
+	return i
+end
+
+-- what a row is sorted by under a heading ("gain": the set's gain); numbers or lower-case text, the same kind all down a column
+function B.UpKey(s, u, by)
+	local i = B.Info(u.id)
+	local function Vs() -- (weight, difference, percent against what I wear: kept with the row)
+		u.vs = u.vs or { B.VsWorn(s, u.id) }
+		return u.vs
+	end
+	if by == "name" then return i.nameL
+	elseif by == "slot" then return ((u.g.slots or {})[1] or ""):lower()
+	elseif by == "wt" then return Vs()[1] or -1e9
+	elseif by == "diff" then return Vs()[2] or -1e9
+	elseif by == "pct" then return Vs()[3] or -1e9
+	elseif by == "from" then return i.fromL
+	elseif by == "zone" then return i.zone:lower()
+	elseif by == "lvl" then return i.lvl
+	elseif by == "mob" then return i.mobL end
+	return u.g.d
+end
+
+-- The list as shown: the filter, the search (q: lower case; the name and the source) and the sort applied. Made anew
+-- only when one of them or the working out changed: the wheel and the bar repaint what is built.
+function B.UpList(s, q)
+	local key = table.concat({ tostring(s.upg), #s.upg, gen, up.filter, tostring(up.sort), tostring(up.desc), q }, "|")
+	if up.key == key then return up.list end
+	local out, val = {}, {}
+	for _, u in ipairs(s.upg) do
+		if B.Passes(u.id, up.filter) and (q == "" or B.Info(u.id).text:find(q, 1, true)) then out[#out + 1] = u end
+	end
+	for _, u in ipairs(up.sort and out or {}) do val[u] = B.UpKey(s, u, up.sort) end
+	if up.sort then table.sort(out, function(a, b)
+		local x, y = val[a], val[b]
+		if x ~= y then
+			if up.desc then return x > y end
+			return x < y
+		end
+		return a.id < b.id
+	end) end
+	up.key, up.list = key, out
 	return out
 end
 
--- the columns: { x, width (nil: to the right edge), justify, title, field of a row, font }
-local BOSS_X = 210 -- (where the boss stands in the source column, past "Dungeon" and the dungeon's name)
-local UPCOLS = { { 4, 24, "RIGHT", "#", "n" }, { 32, 16, "LEFT", "" }, { 50, 170, "LEFT", "item" }, { 224, 110, "LEFT", "slot", "slot", "GameFontDisableSmall" },
-	{ 338, 44, "RIGHT", "weight", "wt" }, { 386, 48, "RIGHT", "vs worn", "diff" }, { 438, 50, "RIGHT", "%", "pct", "GameFontDisableSmall" },
-	{ 494, 60, "RIGHT", "set gain", "gain" }, { 562, nil, "LEFT", "source", "from" } }
 local function BuildUp(f)
+	up.search = CreateFrame("EditBox", nil, f, "SearchBoxTemplate")
+	up.search:SetSize(130, 20)
+	up.search:SetPoint("TOPLEFT", 8, -2)
+	up.search:SetAutoFocus(false)
+	up.search:HookScript("OnTextChanged", function() -- (hooked: the template's own handler shows the "Search" hint)
+		offset = 0
+		if B.viewButtons then B.Refresh() end
+	end)
+	up.search:SetScript("OnEnterPressed", up.search.ClearFocus)
+	up.search:SetScript("OnEscapePressed", function(self)
+		self:SetText("")
+		self:ClearFocus()
+	end)
 	up.note = Text(f)
-	up.note:SetPoint("TOPLEFT", 8, -4)
+	up.note:SetPoint("TOPLEFT", 146, -4)
 	up.note:SetPoint("TOPRIGHT", f, "TOPRIGHT", -404, -4)
 	up.pick = DT:Dropdown(f, 170, { search = true, menuWidth = 240,
 		entries = function()
@@ -2623,38 +2759,68 @@ local function BuildUp(f)
 	up.redo:SetText("Recalculate")
 	up.redo:SetPoint("TOPRIGHT", f, "TOPRIGHT", -306, -1)
 	up.redo:SetScript("OnClick", function() B.AskRecalc() end)
-	up.heads = {}
-	for c in ipairs(UPCOLS) do up.heads[c] = Text(f, "GameFontNormalSmall", UPCOLS[c][3]) end
+	-- the titles: a click sorts by it, a second click turns it round (numbers begin with the most, names from A)
+	up.heads, up.sorters = {}, {}
+	for c, col in ipairs(UPCOLS) do
+		up.heads[c] = Text(f, "GameFontNormalSmall", col[3])
+		local by = col[7]
+		if by then
+			local b = CreateFrame("Button", nil, f)
+			b:SetScript("OnClick", function()
+				if up.sort == by then
+					up.desc = not up.desc
+				else
+					up.sort, up.desc = by, by == "wt" or by == "diff" or by == "pct" or by == "gain" or by == "lvl"
+				end
+				offset = 0
+				B.Refresh()
+			end)
+			up.sorters[c] = b
+		end
+	end
 end
 
 local function DrawUp(f, s)
-	local list = Filtered(s)
+	local wide = (f:GetWidth() or 0) >= 900 -- (room for the source as four columns)
+	local todo = B.Left() -- (once a draw)
+	local q = ((up.search and up.search:GetText()) or ""):lower()
+	local list = B.UpList(s, q)
 	local fit = math.max(1, math.floor((f:GetHeight() - 42) / ROW_H))
 	offset = math.max(0, math.min(offset, math.max(0, #list - fit)))
-	local left = 0
 	local name = up.filter:sub(1, 2) == "d:" and up.filter:sub(3)
 	for _, e in ipairs(FILTERS) do if e[1] == up.filter then name = e[2] end end
 	up.pick.label:SetText(name or "All sources")
+	local of = (up.filter ~= "all" and (" from " .. name) or "") .. (q ~= "" and (" matching \"%s\""):format((q:gsub("|", "||"))) or "")
 	local text = (s.foreign and "|cff888888Another class's spec: there is nothing of yours to upgrade.|r"
-		or (B.Left() or 1) > 0 and ("|cff888888Loading the items there are: %s more to go. The list grows as they come.|r"):format(B.Left() or "the item list and")
+		or (todo or 1) > 0 and ("|cff888888Loading the items there are: %s more to go. The list grows as they come.|r"):format(todo or "the item list and")
 		or not s.all and "|cff888888No gear found for this spec yet. The tooltip line still says what an item would gain over the gear you own.|r"
 		or #s.upg == 0 and "|cff40ff40Nothing found would improve your best set.|r"
-		or up.filter ~= "all" and (#list == 0 and ("|cffff8040None of the %d upgrades is from %s.|r"):format(#s.upg, name)
-			or ("%d of the %d upgrades from %s, the biggest gain first."):format(#list, #s.upg, name))
-		or ("%d would improve your best set, the biggest gain first. |cff888888A gain is in score, and in percent of the best set %s.|r"):format(#s.upg, s.list and "of the pre-raid list" or "found"))
-	if s.at and B.Left() == 0 and not s.foreign then
+		or of ~= "" and (#list == 0 and ("|cffff8040None of the %d upgrades%s.|r"):format(#s.upg, of)
+			or ("%d of the %d upgrades%s."):format(#list, #s.upg, of))
+		or ("%d would improve your best set. |cff888888Click a heading to sort.|r"):format(#s.upg))
+	if s.at and todo == 0 and not s.foreign then
 		text = text .. ("  |cff888888Worked out %s ago.|r"):format(Ago(s.at))
 	end
 	up.note:SetText(text)
-	-- the column titles, as the Gear view has them
+	-- the column titles, as the Gear view has them; the sorted one says which way
 	for c, col in ipairs(UPCOLS) do
-		up.heads[c]:ClearAllPoints()
-		up.heads[c]:SetPoint("TOPLEFT", col[1], -24)
-		if col[2] then up.heads[c]:SetWidth(col[2]) else up.heads[c]:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -24) end
-		up.heads[c]:SetText(s.foreign and "" or col[4])
+		local h, b = up.heads[c], up.sorters[c]
+		local hidden = c > 9 and not wide
+		local stretch = col[2] == nil or (c == 9 and not wide)
+		h:ClearAllPoints()
+		h:SetShown(not hidden)
+		h:SetPoint("TOPLEFT", col[1], -24)
+		if stretch then h:SetWidth(0) h:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -24) else h:SetWidth(col[2]) end
+		h:SetText(s.foreign and "" or ((c == 9 and not wide) and "source" or col[4]) .. (up.sort == col[7] and (up.desc and " v" or " ^") or ""))
+		if b then
+			b:ClearAllPoints()
+			b:SetPoint("TOPLEFT", col[1], -22)
+			b:SetSize(stretch and math.max(20, (f:GetWidth() or 0) - col[1] - 8) or col[2], 16)
+			b:SetShown(not hidden and not s.foreign)
+		end
 	end
 	for i = 1, math.max(fit, #up.rows) do
-		local u = i <= fit and left == 0 and not s.foreign and list[offset + i]
+		local u = i <= fit and not s.foreign and list[offset + i]
 		local row = up.rows[i]
 		if u and not row then
 			row = { icon = f:CreateTexture(nil, "ARTWORK"), item = ItemCell(f), tint = f:CreateTexture(nil, "BACKGROUND") }
@@ -2670,31 +2836,33 @@ local function DrawUp(f, s)
 			for c, col in ipairs(UPCOLS) do
 				if col[5] then
 					local t = Text(f, col[6], col[3])
-					t:SetPoint("TOPLEFT", col[1], y - 3)
-					if col[2] then t:SetWidth(col[2]) else t:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, y - 3) end
+					-- (the source columns are placed at every drawing: one column or four)
+					if c < 9 then
+						t:SetPoint("TOPLEFT", col[1], y - 3)
+						t:SetWidth(col[2])
+					end
 					row[col[5]] = t
 				end
 			end
-			-- (a dungeon's drop: the boss and its chance, lined up past the dungeon's name)
-			row.y, row.boss = y, Text(f, "GameFontHighlightSmall", "LEFT")
-			row.boss:SetPoint("TOPLEFT", UPCOLS[#UPCOLS][1] + BOSS_X, y - 3)
-			row.boss:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, y - 3)
+			row.y = y
 			up.rows[i] = row
 		end
 		if row then
 			local it = u and B.Item(u.id)
+			if row.item.id ~= (u and u.id or nil) and GameTooltip.IsOwned and GameTooltip:IsOwned(row.item) then GameTooltip:Hide() end
 			row.item.id = u and u.id or nil
 			row.tint:SetShown(u and i % 2 == 0 or false)
 			row.n:SetText(u and ("|cffffd100%d|r"):format(s.rank[u.id] or offset + i) or "") -- (its place among all, filtered or not)
 			row.icon:SetTexture(it and it.icon or nil)
 			row.icon:SetShown(u and true or false)
-			row.item.text:SetText(u and Name(u.id) or "")
+			row.item.text:SetText(u and (DT.Favs.Star(u.id) .. Name(u.id)) or "")
 			row.item:SetShown(u and true or false)
 			-- weight: what it adds in place of the worn piece it would replace (the weaker of two rings or trinkets);
 			-- vs worn and %: against that piece's own weight; set gain: what the best set gains with it, all slots moved
 			local wt, diff, pct, slot = "", "", "", ""
 			if u and it then
-				local worth, d, p, out = B.VsWorn(s, u.id)
+				u.vs = u.vs or { B.VsWorn(s, u.id) }
+				local worth, d, p, out = u.vs[1], u.vs[2], u.vs[3], u.vs[4]
 				if worth then
 					wt, diff = Fmt(worth), Signed(d, "%+.1f")
 					-- (no percent of nothing: "new" for a slot I wear nothing in, a dash where what I wear there counts for nothing)
@@ -2709,18 +2877,31 @@ local function DrawUp(f, s)
 			row.pct:SetText(pct)
 			row.gain:SetText(u and Signed(u.g.d, "%+.1f") .. (u.g.level and (" |cffff8040L%d|r"):format(u.g.level) or "") or "")
 			row.slot:SetText(slot)
-			local tag, where = "", ""
-			if u then tag, where = B.SourceText(u.id) end
-			local Dg = DT.Dungeon
-			local boss = u and B.Kind(u.id) == "dungeon" and Dg and Dg.DropOf and Dg.DropOf(u.id)
-			local chance = boss and Dg.Chance and Dg.Chance(boss, u.id)
-			if boss and boss.dungeon then where = boss.dungeon.name end
+			-- the source: a red star before one only the other faction can get
+			local info = u and B.Info(u.id)
+			local star = info and info.foe and "|cffff4040*|r " or ""
 			row.from:ClearAllPoints()
-			row.from:SetPoint("TOPLEFT", UPCOLS[#UPCOLS][1], row.y - 3)
-			if boss then row.from:SetWidth(BOSS_X - 6) else row.from:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, row.y - 3) end
-			row.from:SetText(u and ("|cff%s%s|r%s"):format(KIND[tag] or "c080ff", tag, where ~= "" and ("  " .. GREY .. where .. "|r") or "") or "")
-			row.boss:SetText(boss and (boss.name .. (chance and (" |cff888888(%s%%)|r"):format(chance % 1 == 0 and ("%d"):format(chance) or ("%.1f"):format(chance)) or "")) or "")
-			row.item.quest, row.item.note = u and B.Kind(u.id) == "quest" and B.quests[u.id] or nil, u and where or nil
+			row.from:SetPoint("TOPLEFT", UPCOLS[9][1], row.y - 3)
+			if wide then row.from:SetWidth(UPCOLS[9][2] - 4) else row.from:SetWidth(0) row.from:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, row.y - 3) end
+			for c = 10, 12 do
+				local t, col = row[UPCOLS[c][5]], UPCOLS[c]
+				t:SetShown(wide)
+				t:ClearAllPoints()
+				t:SetPoint("TOPLEFT", col[1], row.y - 3)
+				if col[2] then t:SetWidth(col[2] - 4) else t:SetWidth(0) t:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, row.y - 3) end
+			end
+			if not u then
+				row.from:SetText("")
+			elseif wide then
+				row.from:SetText(("%s|cff%s%s|r"):format(star, KIND[info.tag] or "c080ff", info.tag))
+			else
+				row.from:SetText(("%s|cff%s%s|r%s"):format(star, KIND[info.tag] or "c080ff", info.tag, info.where ~= "" and ("  " .. GREY .. info.where .. "|r") or ""))
+			end
+			row.zone:SetText(info and info.zone or "")
+			row.lvl:SetText(info and info.lvl > 0 and tostring(info.lvl) or "")
+			row.mob:SetText(info and info.mob or "")
+			row.item.facts = info and info.lines or nil
+			row.item.quest, row.item.note = u and B.Kind(u.id) == "quest" and B.quests[u.id] or nil, info and info.where or nil
 		end
 	end
 end
@@ -2737,6 +2918,7 @@ local function Box(parent, onSet)
 		local n = tonumber(text)
 		if n or text == "" then onSet(n) end
 		self:ClearFocus()
+		if B.Refresh then B.Refresh() end -- (what was refused, or taken in another shape, shows as it really is)
 	end
 	e:SetScript("OnEnterPressed", Take)
 	e:SetScript("OnEscapePressed", function(self)
@@ -2791,7 +2973,7 @@ local function DrawWeights(_, s)
 	local edit = B.db.edit[raw.id]
 	local edited = edit and (next(edit.w or {}) or next(edit.caps or {})) and "  |cffff8040(changed by you)|r" or ""
 	-- (three lines, none wrapped: the rows begin right under them)
-	weights.note:SetText(("|cffffd100%s %s|r%s  |cff888888client %s|r\n|cff888888Per 1%%: hit, crit, haste, expertise, dodge, parry, block; the rest per point. A cap is the sheet's total. Buffs: what consumables and buffs give at level 60. Enter takes a change, an empty box the default.|r\n|cff888888%s|r")
+	weights.note:SetText(("|cffffd100%s %s|r%s  |cff888888client %s|r\n|cff888888Per 1%%: hit, crit, haste, expertise, dodge, parry, block; the rest per point. A cap is the sheet's total. Buffs: what consumables and buffs give at level 60. Enter takes a change, an empty box the default, 0 in Cap no cap.|r\n|cff888888%s|r")
 		:format(ClassName(raw.class), raw.title, edited, DT.BisBuild or "?", raw.note or ""))
 	for word, row in pairs(weights.rows) do
 		local cap = s.prof.caps[word]
@@ -2816,7 +2998,7 @@ end
 
 function B.CheckText(s)
 	if s.foreign then return "|cff888888Another class's spec is picked. Pick one of your own class to see what was read of the gear you wear.|r" end
-	local lines = { "|cffffd100What was read of the gear you wear|r  |cff888888Hold each line against the item's tooltip: a stat missing or wrong here is one the reading got wrong. Enchants are not an item's own.|r" }
+	local lines = { "|cffffd100What was read of the gear you wear|r  |cff888888Hold each line against the item's tooltip: a stat missing or wrong here is one the reading got wrong. Enchants are not an item's own: they have their line below.|r" }
 	for r, row in ipairs(ROWS) do
 		local id = s.cur[r]
 		local it = id and B.Item(id)
@@ -2825,12 +3007,13 @@ function B.CheckText(s)
 	local sheet = Fight() and {} or B.Sheet()
 	lines[#lines + 1] = " "
 	lines[#lines + 1] = "|cffffd100Gear in all|r  " .. B.StatText(s.curGear)
+	lines[#lines + 1] = "|cffffd100Enchants on it|r  " .. (next(B.ench or {}) and B.StatText(B.ench) or "|cff888888none read|r")
 	lines[#lines + 1] = "|cffffd100Character sheet|r  " .. (next(sheet) and B.StatText(sheet) or "|cff888888not readable now|r")
 	local missing = {}
-	for _, word in ipairs(BASED) do
-		if not sheet[word] and word ~= "def" then missing[#missing + 1] = LABEL[word] end
+	for _, word in ipairs({ "hit", "shit", "exp" }) do
+		if not sheet[word] then missing[#missing + 1] = LABEL[word] end
 	end
-	if next(sheet) and not sheet.def then lines[#lines + 1] = "|cffff8040The game does not say your defense: it is taken as five a level, what your gear gives and what your talents give. Enchants and buffs that add defense are not in it.|r" end
+	if next(sheet) and not sheet.def then lines[#lines + 1] = "|cffff8040The game does not say your defense: it is taken as five a level, what your gear, its enchants and your talents give. Buffs that add defense are not in it.|r" end
 	if next(sheet) and #missing > 0 then lines[#lines + 1] = "|cffff8040The game did not answer for: " .. table.concat(missing, ", ") .. " (counted as none without gear).|r" end
 	if s.talents then
 		local told = {}
@@ -3100,13 +3283,12 @@ end
 -- What is under the rows. d: the locked set (B.SimSet), w: what I wear, the same way.
 -- What the character has without gear (s.base) is the sheet less the worn items, so the bonuses of sets I wear
 -- are in it, and at the last level what the best enchants give a capped stat: both are taken out here, and what
--- is locked and chosen is counted instead. ponytail: what the enchants I wear now give a capped stat stays in:
--- nothing says which they are.
+-- is locked and chosen is counted instead. So are the enchants on what I wear (B.ench): the chosen ones take their place.
 function B.SimBase(s, w)
 	local base = {}
 	for word, n in pairs(s.base) do base[word] = n end
 	for _, word in ipairs(BASED) do
-		if base[word] and w and w.bonus[word] then base[word] = base[word] - w.bonus[word] end
+		if base[word] and w then base[word] = base[word] - (w.bonus[word] or 0) - (B.ench[word] or 0) end
 	end
 	for _, x in pairs(s.who.level >= B.MAX_LEVEL and s.extras or {}) do
 		for word, n in pairs(x.spell and x.s or {}) do
@@ -3121,13 +3303,14 @@ end
 -- set and its chosen enchants give; then the Stats pane's own sums (Tools/Mitigation.lua).
 -- ponytail: the old game's rules, none seen on Forever: 2 armor an agility, 20 agility a percent of dodge (a
 -- rogue 14.5, a hunter 26.5), 20 strength a point of block value, 0.04% of dodge, parry and block a point of
--- defense, 10 health a stamina. Enchants on what I wear now stay in (nothing says which they are); talents
+-- defense, 10 health a stamina. Talents
 -- that raise a stat by a share of it are not followed. Attack power, crit and spells have no line yet.
 function B.SimStats(s, d, w)
 	local M = DT.Mitigation
 	if s.foreign or not w then return "|cff888888Another class's spec is picked: your own numbers are not its.|r" end
 	if d.n == 0 or not (M and M.Armor and M.Table and M.Miss) then return "" end
 	local base, all = B.SimBase(s, w), BL.Add(BL.Add({}, d.gear), d.ench)
+	local worn = BL.Add(BL.Add({}, w.gear), B.ench) -- (what I wear with its enchants: what the locked set takes the place of)
 	local _, armor = Num(UnitArmor, "player")
 	local live = { armor = armor, dodge = Num(GetDodgeChance), parry = Num(GetParryChance), block = Num(GetBlockChance), bv = Num(GetShieldBlock), hp = Num(UnitHealthMax, "player") }
 	local attrs = { "str", "agi", "sta", "int", "spi" }
@@ -3143,9 +3326,9 @@ function B.SimStats(s, d, w)
 	end
 	-- (no shield worn now: a block begins at 5%, and what my defense over my level's gives)
 	local wornShield = Shield(s.cur[16])
-	local blockNow = wornShield and live.block or 5 + ((base.def or 0) + (w.gear.def or 0) - Level() * 5) * 0.04
+	local blockNow = wornShield and live.block or 5 + ((base.def or 0) + (worn.def or 0) - Level() * 5) * 0.04
 	local function At(gear, shield)
-		local function D(word) return (gear[word] or 0) - (w.gear[word] or 0) end
+		local function D(word) return (gear[word] or 0) - (worn[word] or 0) end
 		local r = { def = (base.def or 0) + (gear.def or 0) }
 		r.armorN = live.armor + D("armor") + 2 * D("agi")
 		r.armor = M.Armor(r.armorN, 63)
@@ -3161,7 +3344,7 @@ function B.SimStats(s, d, w)
 		for _, word in ipairs(attrs) do r[word] = live[word] and live[word] + D(word) end
 		return r
 	end
-	local to, now = At(all, Shield(B.Locks()[16])), At(w.gear, wornShield)
+	local to, now = At(all, Shield(B.Locks()[16])), At(worn, wornShield)
 	local lines = { "|cffffd100Against a raid boss (level 63)|r  |cff888888with the locked set and its enchants; in grey what you wear now gives.|r", " " }
 	local function Row(label, key, fmt)
 		if to[key] then lines[#lines + 1] = ("|cffffd100%s|r  %s  |cff888888now %s|r"):format(label, fmt:format(to[key]), now[key] and fmt:format(now[key]) or "none") end
@@ -3180,7 +3363,7 @@ function B.SimStats(s, d, w)
 	lines[#lines + 1] = " "
 	for _, word in ipairs(attrs) do Row(LABEL[word] or word, word, "%.0f") end
 	lines[#lines + 1] = " "
-	lines[#lines + 1] = "|cff888888Worked out by the old game's rules from your numbers now, less the gear you wear, plus the locked set: not the game's own answer. Enchants on what you wear now stay counted; buffs on you now too. Attack power, crit and spells are not here yet.|r"
+	lines[#lines + 1] = "|cff888888Worked out by the old game's rules from your numbers now, less the gear you wear, plus the locked set and the enchants chosen for it: not the game's own answer. Buffs on you now stay counted. Attack power, crit and spells are not here yet.|r"
 	return table.concat(lines, "\n")
 end
 
@@ -3230,7 +3413,7 @@ function B.SimText(s, d, w)
 	end
 	lines[#lines + 1] = ("|cffffd100Score for %s|r  %s%s%s%s"):format(s.prof.title, Fmt((BL.Score(all, base, s.prof))),
 		d.enchN > 0 and ("  |cff888888without the enchants: %s|r"):format(Fmt((BL.Score(d.gear, base, s.prof)))) or "",
-		w and ("  |cff888888what you wear: %s|r"):format(Fmt((BL.Score(w.gear, base, s.prof)))) or "",
+		w and ("  |cff888888what you wear: %s|r"):format(Fmt((BL.Score(BL.Add(BL.Add({}, w.gear), B.ench), base, s.prof)))) or "",
 		s.bis and s.bis.score and ("  |cff888888the recommended set, no set bonuses: %s|r"):format(Fmt(s.bis.score)) or "")
 	local caps = {}
 	for word in pairs(s.prof.caps) do caps[#caps + 1] = word end
@@ -3280,7 +3463,10 @@ function SIM.Tip(self)
 	local m = self.mod
 	if not m then return end
 	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-	if not m.spell then GameTooltip:SetHyperlink("item:" .. m.id)
+	-- (an item, a kit say: ended as every item's tooltip; the keys are told though a click here picks it)
+	if not m.spell then
+		GameTooltip:SetHyperlink("item:" .. m.id)
+		return DT:ItemTipEnd(self, m.id, "Click: put it on this slot.")
 	elseif not (GameTooltip.SetSpellByID and pcall(GameTooltip.SetSpellByID, GameTooltip, m.id) and (GameTooltip:NumLines() or 0) > 0) then
 		GameTooltip:AddLine(m.name)
 		GameTooltip:AddLine(m.text, 1, 1, 1, true)
@@ -3383,11 +3569,11 @@ function B.BuildSim(f)
 			row:EnableMouse(true)
 			row:SetScript("OnEnter", function(self)
 				if not self.id then return end
-				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-				GameTooltip:SetHyperlink("item:" .. self.id)
-				GameTooltip:Show()
+				ShowItem(self, self.id)
+				DT:ItemTipEnd(self, self.id, nil)
 			end)
 			row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			row:SetScript("OnMouseUp", function(self, button) if self.id then ItemClick(self.id, button) end end)
 			local b = CreateFrame("Button", nil, row)
 			b:SetPoint("LEFT", row[3], "LEFT", -3, 0)
 			b:SetSize(SIM.cols[3][2] - 6, SIM.h)
@@ -3415,6 +3601,7 @@ function B.DrawSim(f, s)
 	for r, row in ipairs(check.simRows) do
 		local cells = d.rows[r]
 		for c = 1, #SIM.cols do row[c]:SetText(cells[c]) end
+		if row.id ~= cells.id and GameTooltip.IsOwned and GameTooltip:IsOwned(row) then GameTooltip:Hide() end
 		row.id = cells.id
 		row.pick:SetShown(cells.can and true or false)
 	end
@@ -3534,8 +3721,10 @@ local function Refresh()
 		b.label:SetText(spec.title)
 		total = total + 28 + b.label:GetStringWidth() + 6 + 4
 	end
-	local pictures = total + 6 > (panel:GetWidth() or 960) - 340 -- (what gives way: the names, not the controls)
-	local x = 6
+	local ask = B.db and not B.db.pick[B.me] and B.Default() == nil
+	B.ask:SetShown(ask and true or false)
+	local x = ask and 206 or 6
+	local pictures = total + x > (panel:GetWidth() or 960) - 340 -- (what gives way: the names, not the controls)
 	for i = 1, math.max(#mine, #specButtons) do
 		local spec = mine[i]
 		local b = specButtons[i]
@@ -3654,6 +3843,12 @@ local function Build(parent)
 	status:SetPoint("TOPLEFT", viewX + #VIEWS * 76 + 8, -10)
 	status:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -8, -10)
 	B.status = status
+	-- (no spec picked and the game does not say which I am: asked, beside the specs, until one is picked)
+	B.ask = Text(panel, "GameFontNormalSmall")
+	B.ask:SetPoint("TOPLEFT", 6, -37)
+	B.ask:SetWidth(196)
+	B.ask:SetText("|cffffd100Which spec are you? Pick it here:|r")
+	B.ask:Hide()
 	-- the level looked at: - 40 + (the box can be typed in; a click or a hold changes it, and the list is made anew once it has
 	-- settled), a way back to mine when it is not mine, and at the last level the phase as a pick-list
 	local level = {}
@@ -3680,6 +3875,7 @@ local function Build(parent)
 		local b = Small(panel, text, 20)
 		b:SetScript("OnMouseDown", function() held, fired = { d = d, at = GetTime() + 0.4 }, false end)
 		b:SetScript("OnMouseUp", function() held = nil end)
+		b:SetScript("OnLeave", function() held = nil end) -- (let go off the button: no more steps)
 		b:SetScript("OnClick", function()
 			if fired then fired = false return end
 			Step(d)
@@ -3725,6 +3921,7 @@ local function Build(parent)
 		Refresh()
 	end)
 	panel:SetScript("OnSizeChanged", Refresh)
+	if panel.HookScript then panel:HookScript("OnHide", function() held = nil end) end -- (the window closed while a button was held)
 	local nextUpdate = 0
 	DT.OnUpdate(panel, "tab: BiS", function()
 		if held and GetTime() >= held.at then -- (a button of the level held down: it goes on)
@@ -3762,14 +3959,28 @@ DT:RegisterModule("bis", {
 			if type(B.db[key]) ~= "table" then B.db[key] = {} end
 		end
 		B.db.kept = nil -- (the lists an older finder kept: the loader has no need of them)
-		for _, event in ipairs({ "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED", "BANKFRAME_CLOSED", "PLAYER_LEVEL_UP", "CHARACTER_POINTS_CHANGED", "PLAYER_REGEN_ENABLED" }) do
+		for _, event in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "BANKFRAME_CLOSED", "PLAYER_LEVEL_UP", "CHARACTER_POINTS_CHANGED", "PLAYER_REGEN_ENABLED" }) do
 			DT:On(event, Stale)
 		end
 		DT:On("PLAYER_LEVEL_UP", function() resolved = nil end) -- (the caps go with the level)
+		-- (a bag change that leaves what may be worn as it was is no work: Inventory has read the bags by now, it was enabled first)
+		DT:On("BAG_UPDATE_DELAYED", function()
+			local key = B.BagKey()
+			if key ~= B.bagKey then B.bagKey = key Stale() end
+		end)
+		DT:On("DT_FAVS", function() B.redraw = true end) -- (the star before a name)
+		-- (the "realistic" tick on the Settings tab: worked out anew at once, as from the tab's own list)
+		DT:On("DT_SETTINGS", function(name, key)
+			if name == "bis" and key == "realistic" then
+				B.scroll = 0
+				Stale()
+			end
+		end)
 			-- (the talents: the spec I am, unless one was picked; they may not be there yet when the tab is first looked at)
 			for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_TALENT_UPDATE", "ACTIVE_TALENT_GROUP_CHANGED" }) do
 				DT:On(event, function()
 					-- (a respec to another tree: the spec picked by hand for my class goes, the new one shows)
+					B.pts = nil
 					local now, mine = B.Default(), (B.MyClass() or ""):lower() .. "-"
 					if now and B.db.seen[B.me] and B.db.seen[B.me] ~= now and (B.db.pick[B.me] or ""):sub(1, #mine) == mine then B.db.pick[B.me] = nil end
 					if now then B.db.seen[B.me] = now end
@@ -3777,7 +3988,7 @@ DT:RegisterModule("bis", {
 					Stale()
 				end)
 			end
-			DT:On("CHARACTER_POINTS_CHANGED", function() resolved = nil end)
+			DT:On("CHARACTER_POINTS_CHANGED", function() resolved, B.pts = nil, nil end)
 		-- (an enchant or consumable asked of the game: worked out anew once it came, not when the game had none)
 		DT:On("SPELL_DATA_LOAD_RESULT", function(id, ok) if B.extraWait[id] and ok then B.extraWait[id] = nil Stale() end end)
 		DT:On("GET_ITEM_INFO_RECEIVED", function(id, ok)

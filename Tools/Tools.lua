@@ -28,6 +28,109 @@ function T.Has(id)
 	return Find(id) ~= nil
 end
 
+---------------------------------------------------------------------------
+-- Moving an on-screen tool: one way for all of them (Range, FPS, MP5, Stats, Enemies, Tracker)
+---------------------------------------------------------------------------
+-- T.Movable(frame, { settings = fn -> the tool's settings (locked, tips), save = fn(frame) after a drop,
+--     title = "FPS", lines = { "what it is", ... } or fn, anchor = tooltip anchor, wheel = fn(delta) the size,
+--     secure = true for a secure button, shift = fn(held) }):
+--   hold Shift and drag to move it; locked: not at all. Without Shift it takes no click and no turn of the wheel
+--   (they go through to the world); it still feels the mouse for its tooltip. A secure button is not touched in
+--   combat: a drag under way when a fight starts is finished when the fight is over.
+-- T.Sync(frame) after the lock or the frame's own state changed.
+T.MOVE = "Hold Shift and drag to move."
+T.LOCKED = "Locked in place (unlock it on the Tools tab to move it)."
+T.SIZE = "Size: with Locked unticked, hold Shift and turn the mouse wheel over it; or use - and +."
+T.TIPS = "This tooltip can be switched off on the Tools tab."
+local moves, Drop = {}, nil
+
+local function Held() return IsShiftKeyDown and IsShiftKeyDown() or false end
+local function Fight() return InCombatLockdown and InCombatLockdown() or false end
+
+function T.Sync(frame, held)
+	local o = moves[frame]
+	if not o then return end
+	if held == nil then held = Held() end
+	local on = held and not o.settings().locked
+	if not o.secure then
+		if frame.SetMouseClickEnabled then
+			frame:EnableMouse(true)
+			frame:SetMouseClickEnabled(on)
+		else
+			frame:EnableMouse(on) -- (a client without it: no tooltip, and no click taken without Shift)
+		end
+	end
+	if o.wheel then frame:EnableMouseWheel(on) end
+	if o.shift then o.shift(on) end
+end
+
+function Drop(frame)
+	local o = moves[frame]
+	if not (o and frame.dtMoving) then return end
+	if o.secure and Fight() then return end -- (finished when the fight ends)
+	frame.dtMoving = nil
+	frame:StopMovingOrSizing()
+	o.save(frame)
+end
+
+local function Tip(frame)
+	local o = moves[frame]
+	local s = o.settings()
+	if not s.tips or Held() then return end -- (Shift: about to be dragged, the tooltip would be in the way)
+	GameTooltip:SetOwner(frame, o.anchor or "ANCHOR_RIGHT")
+	GameTooltip:AddLine(o.title)
+	for _, text in ipairs(type(o.lines) == "function" and o.lines() or o.lines or {}) do GameTooltip:AddLine(text, 1, 1, 1, true) end
+	GameTooltip:AddLine(s.locked and T.LOCKED or T.MOVE, 0.5, 0.8, 1)
+	GameTooltip:AddLine(T.TIPS, 0.6, 0.6, 0.6)
+	GameTooltip:Show()
+end
+
+function T.Movable(frame, o)
+	if not next(moves) then
+		DT:On("MODIFIER_STATE_CHANGED", function(key, down)
+			if type(key) ~= "string" or not key:find("SHIFT", 1, true) then return end
+			local held = down == 1 or Held()
+			for f in pairs(moves) do
+				if not held then Drop(f) end -- (Shift let go in mid-drag: it is put down where it is)
+				if held and f.dtOver then GameTooltip:Hide() end
+				T.Sync(f, held)
+			end
+		end)
+		DT:On("PLAYER_REGEN_ENABLED", function()
+			for f in pairs(moves) do Drop(f) end
+		end)
+	end
+	moves[frame] = o
+	frame:SetMovable(true)
+	frame:SetClampedToScreen(true)
+	frame:RegisterForDrag("LeftButton")
+	frame:SetScript("OnDragStart", function(self)
+		if Held() and not o.settings().locked and not (o.secure and Fight()) then
+			GameTooltip:Hide()
+			self.dtMoving = true
+			self:StartMoving()
+		end
+	end)
+	frame:SetScript("OnDragStop", Drop)
+	frame:SetScript("OnEnter", function(self)
+		self.dtOver = true
+		Tip(self)
+	end)
+	frame:SetScript("OnLeave", function(self)
+		self.dtOver = false
+		GameTooltip:Hide()
+	end)
+	if o.wheel then frame:SetScript("OnMouseWheel", function(_, delta) o.wheel(delta) end) end
+	T.Sync(frame)
+end
+
+-- the command of a tool's page: SLASH_DAWNTOOLS_<KEY>1, unless something has it already
+function T.Slash(key, cmd, id)
+	if _G["SLASH_DAWNTOOLS_" .. key .. "1"] then return end
+	SlashCmdList["DAWNTOOLS_" .. key] = function() T.Open(id) end
+	_G["SLASH_DAWNTOOLS_" .. key .. "1"] = cmd
+end
+
 local panel, body, line, none
 local buttons, panels, current = {}, {}, nil
 

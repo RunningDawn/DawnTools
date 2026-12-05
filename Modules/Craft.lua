@@ -209,11 +209,12 @@ Craft.FILTERS = {
 	{ "mats", "Have mats", "Only what you have the materials for, in the bags or the bank of your characters." },
 }
 
--- does a recipe pass the boxes ticked? (known: this character knows it; p: its sum; have: the materials are there)
-function Craft.Passes(filter, known, p, have)
+-- does a recipe pass the boxes ticked? (known: this character knows it; p: its sum; have: the materials are there;
+-- ahOnly: the table shows the auction profit alone, the Campsite's: no other profit counts as earning)
+function Craft.Passes(filter, known, p, have, ahOnly)
 	if filter.known and not known then return false end
 	if filter.missing and known then return false end
-	if filter.profit and not (p and ((p.profit or 0) > 0 or (p.vendorProfit or 0) > 0 or (p.deProfit or 0) > 0)) then return false end
+	if filter.profit and not (p and ((p.profit or 0) > 0 or not ahOnly and ((p.vendorProfit or 0) > 0 or (p.deProfit or 0) > 0))) then return false end
 	if filter.mats and not have then return false end
 	return true
 end
@@ -344,9 +345,13 @@ local function ReadWindow()
 		if not me.ids[id] then me.ids[id], changed = true, true end
 	end
 	me.lines = me.lines or {}
-	for line in pairs(lines) do me.lines[line] = true end
+	local first = false -- (a profession read for the first time)
+	for line in pairs(lines) do
+		if not me.lines[line] then first = true end
+		me.lines[line] = true
+	end
 	me.t = DT.Now()
-	Stale()
+	if changed or first then Stale() end
 	if changed then Send() end
 end
 Craft.ReadWindow = ReadWindow
@@ -409,17 +414,76 @@ Craft.Makers = Makers
 ---------------------------------------------------------------------------
 
 local ROW_H, SIDE_W, TOP_H, SIDE_H = 18, 150, 28, 20
-local WHERE_W = 250
 -- (a column of width 0 takes what is left; the one of a width below 0 sits at the right edge, that wide)
 -- "Profit (AH)": made and sold on the auction house; "Profit (vendor)": made and sold to a vendor
 -- (the Campsite has no "Profit (vendor)": in its place the recipe one learns it from, with that item's tooltip)
 -- "Where to get it" is four columns: how (bought, dropped, a quest), its zone or dungeon, the mob's level, the mob
-local CAMP_COLS = { { "Item", 180 }, { "Profession", 100 }, { "Skill", 116 }, { "Mats", 80, true }, { "Profit (AH)", 92, true }, { "Recipe", 150 },
-	{ "Where", 84 }, { "Zone", 120 }, { "Lvl", 30, true }, { "Mob", 150 }, { "This character", 90 }, { "Who can make it", 0 } }
+-- (the widths: the fixed columns of a profession take 1010, as much as they did with "Where to get it" in one;
+-- the Campsite 1066. The window is 960 wide when new: "Who can make it" and the last columns want it wider.)
+local CAMP_COLS = { { "Item", 170 }, { "Profession", 90 }, { "Skill", 104 }, { "Mats", 70, true }, { "Profit (AH)", 80, true }, { "Recipe", 140 },
+	{ "Where", 84 }, { "Zone", 104 }, { "Lvl", 28, true }, { "Mob", 126 }, { "This character", 70 }, { "Who can make it", 0 } }
 -- (these begin with the most when first clicked; the others with the least)
 local DESC_FIRST = { ["Profit (AH)"] = true, ["Profit (vendor)"] = true, ["Profit (DE)"] = true, ["This character"] = true, ["Who can make it"] = true }
-local COLS = { { "Item", 196 }, { "Skill", 116 }, { "Mats", 80, true }, { "Profit (AH)", 92, true }, { "Profit (vendor)", 104, true }, { "Profit (DE)", 84, true },
-	{ "Where", 84 }, { "Zone", 120 }, { "Lvl", 30, true }, { "Mob", 150 }, { "This character", 90 }, { "Who can make it", 0 } }
+local COLS = { { "Item", 180 }, { "Skill", 104 }, { "Mats", 70, true }, { "Profit (AH)", 80, true }, { "Profit (vendor)", 90, true }, { "Profit (DE)", 74, true },
+	{ "Where", 84 }, { "Zone", 104 }, { "Lvl", 28, true }, { "Mob", 126 }, { "This character", 70 }, { "Who can make it", 0 } }
+
+-- Where the columns of a row of width W go: they flow from the left in their order; one is shown only if its
+-- right edge is within W (the last, of width 0, if 80 are left for it). Returns each one's x, and whether shown.
+-- (a column that does not fit is followed by none that does: the edges only grow)
+function Craft.Flow(cols, W)
+	local xs, vis, x = {}, {}, 0
+	for c, col in ipairs(cols) do
+		xs[c] = x
+		vis[c] = col[2] > 0 and x + col[2] <= W or col[2] == 0 and W - x >= 80
+		x = x + col[2]
+	end
+	return xs, vis
+end
+
+-- what a heading says on hover, for the columns whose meaning is not plain
+local WHERE_TIP = "Where the recipe is had."
+local SKILL_TIP = "The four numbers: learned at, yellow, green, grey."
+Craft.HEADTIPS = { ["Profit (AH)"] = "Made and sold on the auction house, less its 5% cut.", ["Profit (vendor)"] = "Made and sold to a vendor.",
+	["Profit (DE)"] = "Disenchanted instead: old-world rates.", Where = WHERE_TIP, Zone = WHERE_TIP, Lvl = WHERE_TIP, Mob = WHERE_TIP,
+	Skill = SKILL_TIP, ["Cooking skill"] = SKILL_TIP }
+function Craft.HeadTip(h, name)
+	local tip = Craft.HEADTIPS[name]
+	if not tip then return end
+	h:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:AddLine(tip, 1, 1, 1, true)
+		GameTooltip:Show()
+	end)
+	h:SetScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+-- The lines of the box under a clicked row: all a hidden column would have said. d: a row of a profession's
+-- table or of Cooking's (recipe, src, scroll, profit, state, makers); who: the last column's name; noDE: no
+-- disenchanting profit (the Campsite, Cooking).
+function Craft.DetailLines(d, who, noDE)
+	local L, p, s = {}, d.profit, d.src
+	local function Add(label, value)
+		if value and value ~= "" then L[#L + 1] = { label, value } end
+	end
+	Add("Recipe", d.recipe)
+	Add("Where to get it", s and DT.Food and DT.Food.WhereText(d.scroll, s))
+	Add("Zone", s and s.zone)
+	Add("Mob", s and s.mob and (s.mob .. (s.level and (" (level " .. s.level .. ")") or "")))
+	if p then
+		Add("Mats", p.parts[1] and Craft.MatsText(p))
+		for _, kind in ipairs({ { "Profit (AH)", false }, { "Profit (vendor)", true }, { "Profit (disenchanted)", "de" } }) do
+			local t = not (kind[2] == "de" and noDE) and Craft.ProfitText(p, kind[2])
+			if t and t ~= GREY .. "-|r" then Add(kind[1], t) end
+		end
+	end
+	Add("This character", d.state)
+	if not d.makers[1] then Add(who, GREY .. "nobody known|r") end
+	-- (every name; the box keeps a line to one row, so they go five to a line)
+	for i = 1, #d.makers, 5 do
+		Add(i == 1 and who or " ", table.concat(d.makers, ", ", i, math.min(i + 4, #d.makers)))
+	end
+	return L
+end
 
 -- what the game calls a recipe that makes no item
 local function SpellName(spell)
@@ -435,9 +499,6 @@ function Craft.SpellLink(spell, name)
 	return ok and type(link) == "string" and link or ("|cffffd000|Henchant:%d|h[%s]|h|r"):format(spell, name or ("recipe " .. spell))
 end
 
--- what an enchantment goes on, by its name ("Enchant Bracer - Minor Health": "Bracer"); nil for another name.
--- (Forever: many an enchanter's recipe makes an item that is used on the gear: named the same way, a word
--- before it or not)
 -- Is this recipe maybe not in the game? The client's tables carry recipes of another season, and one of them
 -- (Core/DBSeed.lua, GONE) a player found missing. ponytail: told by the recipe's number alone (that season's
 -- lie between these two); which of them Forever kept, nobody has looked.
@@ -445,6 +506,9 @@ function Craft.Doubtful(spell)
 	return type(spell) == "number" and spell >= 400000 and spell < 1200000
 end
 
+-- what an enchantment goes on, by its name ("Enchant Bracer - Minor Health": "Bracer"); nil for another name.
+-- (Forever: many an enchanter's recipe makes an item that is used on the gear: named the same way, a word
+-- before it or not)
 function Craft.EnchantSlot(name)
 	return type(name) == "string" and name:match("Enchant (.-) %- ") or nil
 end
@@ -461,7 +525,7 @@ end
 
 local function NewView(prof)
 	local COLS = prof.camp and CAMP_COLS or COLS
-	local v = { prof = prof, dirty = true, rows = {}, heads = {}, sideButtons = {}, list = {}, offset = 0, sortBy = { col = prof.camp and 3 or 2, desc = false }, filter = {} }
+	local v = { prof = prof, key = tostring(prof.camp and "camp" or prof.line), dirty = true, rows = {}, heads = {}, sideButtons = {}, list = {}, offset = 0, sortBy = { col = prof.camp and 3 or 2, desc = false }, filter = {} }
 	local panel, side, search, countText, bar
 
 	-- the recipes of this profession, once
@@ -511,20 +575,30 @@ local function NewView(prof)
 			local color = doubt and "|cffff2020" or quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality] and ITEM_QUALITY_COLORS[quality].hex or "|cffffffff"
 			local makers, p = Makers(spell), Craft.Profit(spell)
 			local scroll = r[6] > 0 and r[6] or nil
+			-- (the recipe's own name too, where the game has not told it yet: asked for as the item made is)
+			if scroll and budget > 0 and not Craft.asked[scroll] and C_Item.RequestLoadItemDataByID and not C_Item.GetItemInfo(scroll) then
+				budget = budget - 1
+				Craft.asked[scroll] = true
+				pcall(C_Item.RequestLoadItemDataByID, scroll)
+			end
 			local src = scroll and F and F.Source(scroll) or nil
 			local where = scroll and F and F.WhereText(scroll, src, true) or not scroll and (GREY .. "trainer|r") or ""
 			local shown = name or ("item " .. made)
-			all[#all + 1] = { spell = spell, id = made, name = shown, nameL = shown:lower(), kind = prof.camp and (LINE_NAMES[r[1]] or "Other") or Craft.EnchantSlot(name) or made and KindOf(made) or "Enchantments", known = known,
+			local state = not read and (GREY .. "?|r") or known and (GREEN .. "known|r") or (RED .. "missing|r")
+			-- (what a search looks in: the item, its zone, its mob, its recipe's name, the profession)
+			local hay = (shown .. "\n" .. (src and src.zone or "") .. "\n" .. (src and src.mob or "") .. "\n" .. (scroll and ItemName(scroll) or "")
+				.. "\n" .. (prof.camp and LINE_NAMES[r[1]] or "")):lower()
+			all[#all + 1] = { spell = spell, id = made, name = shown, nameL = shown:lower(), hay = hay, state = state, recipe = scroll and ItemName(scroll) or "trainer", kind = prof.camp and (LINE_NAMES[r[1]] or "Other") or Craft.EnchantSlot(name) or made and KindOf(made) or "Enchantments", known = known,
 				makers = makers, profit = p, have = Craft.Have(p), scroll = scroll, src = src, scrollName = scroll and ItemName(scroll) or nil,
-				(icon and ("|T%s:14|t "):format(icon) or "") .. color .. shown .. (doubt and " (not in game?)" or "") .. "|r" .. (r[8] > 1 and (GREY .. " x%g|r"):format(r[8]) or ""),
+				(icon and ("|T%s:14|t "):format(icon) or "") .. (made and DT.Favs.Star(made) or "") .. color .. shown .. (doubt and " (not in game?)" or "") .. "|r" .. (r[8] > 1 and (GREY .. " x%g|r"):format(r[8]) or ""),
 				("|cffff8040%s|r |cffffff00%d|r |cff40c040%d|r |cff808080%d|r"):format(r[2] > 0 and r[2] or "?", r[3], r[4], r[5]),
 				Craft.MatsText(p), Craft.ProfitText(p), Craft.ProfitText(p, true), Craft.ProfitText(p, "de"),
 				where, src and src.zone or "", src and src.level and tostring(src.level) or "", src and src.mob or "",
-				not read and (GREY .. "?|r") or known and (GREEN .. "known|r") or (RED .. "missing|r"),
+				state,
 				makers[1] and table.concat(makers, ", ") or (GREY .. "nobody known|r"),
 				-- what each column sorts by (profit and mats not known: last)
 				sort = { shown, r[2] > 0 and r[2] or r[3], p.missing[1] and math.huge or p.mats, p.profit or -math.huge, p.vendorProfit or -math.huge, p.deProfit or -math.huge,
-					src and src.kind or not scroll and "trainer" or "~~", src and src.zone or "~~", src and src.level or 0, src and src.mob or "~~",
+					src and src.kind or not scroll and "trainer" or "~~", src and src.zone or "~~", src and tonumber(src.level) or 0, src and src.mob or "~~",
 					not read and 1 or known and 2 or 0, #makers } }
 			-- (the Campsite tab: the profession, as a column of its own after the item)
 			if prof.camp then
@@ -533,7 +607,7 @@ local function NewView(prof)
 				table.remove(row.sort, 6)
 				table.insert(row, 2, LINE_NAMES[r[1]] or "?")
 				table.insert(row.sort, 2, LINE_NAMES[r[1]] or "?")
-				row[6] = scroll and (row.scrollName or ("item " .. scroll)) or (GREY .. "trainer|r")
+				row[6] = scroll and (DT.Favs.Star(scroll) .. (row.scrollName or ("item " .. scroll))) or (GREY .. "trainer|r")
 				row.sort[6] = scroll and (row.scrollName or "") or "~~"
 			end
 		end
@@ -548,7 +622,7 @@ local function NewView(prof)
 		local q, counts, read = (search:GetText() or ""):lower(), {}, v.read
 		v.list = {}
 		for _, d in ipairs(v.all) do
-			if Craft.Passes(v.filter, d.known, d.profit, d.have) and (q == "" or d.nameL:find(q, 1, true)) then
+			if Craft.Passes(v.filter, d.known, d.profit, d.have, prof.camp) and (q == "" or d.hay:find(q, 1, true)) then
 				counts[d.kind] = (counts[d.kind] or 0) + 1
 				if not v.picked or v.picked == d.kind then v.list[#v.list + 1] = d end
 			end
@@ -566,6 +640,8 @@ local function NewView(prof)
 			return a.spell < b.spell
 		end)
 		local kinds, total = {}, 0
+		-- (the kind picked has no row now: still listed, with (0), so the player sees why and can click All)
+		if v.picked and not counts[v.picked] then counts[v.picked] = 0 end
 		for kind, n in pairs(counts) do
 			kinds[#kinds + 1] = kind
 			total = total + n
@@ -574,6 +650,25 @@ local function NewView(prof)
 		local sections = { { label = ("All (%d)"):format(total) } }
 		for _, kind in ipairs(kinds) do sections[#sections + 1] = { label = ("%s (%d)"):format(kind, counts[kind]), kind = kind } end
 		return sections, read
+	end
+
+	-- a row's cells (and what lies over them) as the columns that fit now: v.vis
+	local function ApplyRow(row)
+		local vis, a, b = v.vis or {}
+		for c, cell in ipairs(row.pcols) do
+			cell:SetShown(vis[c] and true or false)
+			if c >= 7 and c <= 10 and vis[c] then a, b = a or c, c end
+		end
+		if row.recipe then row.recipe:SetShown(vis[6] and row.data and row.data.scroll and true or false) end
+		if row.where then
+			row.where.on = a ~= nil
+			if a then
+				row.where:ClearAllPoints()
+				row.where:SetPoint("TOPLEFT", row.pcols[a], "TOPLEFT", 0, 0)
+				row.where:SetPoint("BOTTOMRIGHT", row.pcols[b], "BOTTOMRIGHT", 0, 0)
+			end
+			row.where:SetShown(a ~= nil and row.data and row.data.src and true or false)
+		end
 	end
 
 	local function MakeRow(i)
@@ -600,12 +695,7 @@ local function NewView(prof)
 			row.pcols[c] = fs
 			x = x + math.max(0, col[2])
 		end
-		if DT.Food and DT.Food.WhereFrame then row.where = DT.Food.WhereFrame(row, WHERE_W, 0) end
-		if row.where then -- (over the four columns of where)
-			row.where:ClearAllPoints()
-			row.where:SetPoint("TOPLEFT", row.pcols[7], "TOPLEFT", 0, 0)
-			row.where:SetPoint("BOTTOMRIGHT", row.pcols[10], "BOTTOMRIGHT", 0, 0)
-		end
+		if DT.Food and DT.Food.WhereFrame then row.where = DT.Food.WhereFrame(row, 0, 0) end -- (over the shown ones of the four columns of where: ApplyRow)
 		if prof.camp then -- (over the Recipe column: the recipe's own tooltip, with what it is worth)
 			local hit = CreateFrame("Frame", nil, row)
 			hit:SetAllPoints(row.pcols[6])
@@ -615,7 +705,7 @@ local function NewView(prof)
 				if not (d and d.scroll) then return end
 				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 				GameTooltip:SetHyperlink("item:" .. d.scroll)
-				GameTooltip:Show()
+				DT:ItemTipEnd(self, d.scroll, nil)
 			end)
 			hit:SetScript("OnLeave", function() GameTooltip:Hide() end)
 			hit:SetScript("OnMouseUp", function(_, button)
@@ -639,21 +729,27 @@ local function NewView(prof)
 			GameTooltip:AddLine(d.makers[1] and ("Can make it: " .. table.concat(d.makers, ", ")) or "Nobody known who can make it.", 1, 1, 1, true)
 			Craft.ProfitTip(GameTooltip, d.profit)
 			if d.id then
-				GameTooltip:AddLine("Shift-click: link in chat. Shift-right-click: its web page. Hold Shift: compare.", 0.5, 0.8, 1)
-				DT.Favs.Hint(GameTooltip, d.id)
+				DT:ItemTipEnd(self, d.id, "Click: details.")
 			else
+				GameTooltip:AddLine("Click: details.", 0.5, 0.8, 1)
 				GameTooltip:AddLine("Shift-click: link in chat. Shift-right-click: its web page.", 0.5, 0.8, 1)
+				GameTooltip:Show()
 			end
-			GameTooltip:Show()
-			if d.id then DT:CompareTip(self) end
 		end)
 		row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		row:SetScript("OnMouseUp", function(self, button)
 			local d = self.data
-			if d and d.id then DT:LinkClick(button, DT:GameItemLink(d.id, d.name), d.name, DT:ItemLink(d.id), d.id)
-			elseif d then DT:LinkClick(button, Craft.SpellLink(d.spell, d.name), d.name, "https://www.wowhead.com/forever/spell=" .. d.spell) end
+			if not d then return end
+			-- (a held key does its own thing; a plain click opens the box of details)
+			if d.id then
+				if DT:ItemClick(d.id, d.name, button) then return end
+			elseif DT:LinkClick(button, Craft.SpellLink(d.spell, d.name), d.name, "https://www.wowhead.com/forever/spell=" .. d.spell) then
+				return
+			end
+			v.detail:Toggle(self, d.spell, Craft.DetailLines(d, "Who can make it", prof.camp))
 		end)
 		v.rows[i] = row
+		ApplyRow(row)
 		return row
 	end
 
@@ -676,20 +772,41 @@ local function NewView(prof)
 		b:SetScript("OnClick", function(self)
 			if not self.section then return end
 			v.picked, v.offset = self.section.kind, 0
+			v.detail:Close()
 			v.Refresh()
 		end)
 		v.sideButtons[i] = b
 		return b
 	end
 
-	function v.Refresh()
+	-- the headings and rows as the columns that fit the width now (only when that changed)
+	local function Layout()
+		local W = (panel:GetWidth() or 0) - SIDE_W - 8 - 12
+		local xs, vis = Craft.Flow(COLS, W)
+		local sig = ""
+		for c = 1, #COLS do sig = sig .. (vis[c] and "1" or "0") end
+		v.vis = vis
+		for c, h in ipairs(v.heads) do
+			if COLS[c][2] == 0 then h:SetWidth(math.max(1, math.min(160, W - xs[c] - 6))) end
+		end
+		if sig == v.sig then return end
+		v.sig = sig
+		for c, h in ipairs(v.heads) do h:SetShown(vis[c] and true or false) end
+		for _, row in ipairs(v.rows) do ApplyRow(row) end
+	end
+
+	-- Draws the rows from the list already built (scrolling, resizing); v.Refresh builds it first.
+	local function Paint()
 		if not panel then return end
-		v.dirty = false
-		local sections, read = Rebuild()
+		if not v.sections then return v.Refresh() end
+		Layout()
+		local sections = v.sections
 		local list, rows = v.list, v.rows
 		local fit = math.max(1, math.floor((panel:GetHeight() - TOP_H - ROW_H) / ROW_H))
 		local max = math.max(0, #list - fit)
 		v.offset = math.max(0, math.min(v.offset, max))
+		if v.offset ~= v.lastOffset then v.detail:Close() end -- (the table scrolled)
+		v.lastOffset = v.offset
 		bar:SetMinMaxValues(0, max)
 		bar:SetValue(v.offset)
 		bar:SetShown(max > 0)
@@ -698,10 +815,13 @@ local function NewView(prof)
 			local d = i <= fit and list[v.offset + i]
 			local row = rows[i] or (d and MakeRow(i))
 			if row then
+				-- (a tooltip that spoke of the recipe that was here)
+				if (row.data and row.data.spell) ~= (d and d.spell) and GameTooltip.IsOwned and (GameTooltip:IsOwned(row) or row.recipe and GameTooltip:IsOwned(row.recipe) or row.where and GameTooltip:IsOwned(row.where)) then GameTooltip:Hide() end
 				row.data = d or nil
 				row:SetShown(d and true or false)
 				for c, cell in ipairs(row.pcols) do cell:SetText(d and d[c] or "") end
-				if row.where then row.where:SetShown(d and d.src and true or false) end
+				if row.where then row.where:SetShown(row.where.on and d and d.src and true or false) end
+				if row.recipe then row.recipe:SetShown(v.vis[6] and d and d.scroll and true or false) end
 			end
 		end
 		for i = 1, math.max(#sections, #v.sideButtons) do
@@ -719,6 +839,24 @@ local function NewView(prof)
 		for c, h in ipairs(v.heads) do
 			h.text:SetText("|cffffd100" .. COLS[c][1] .. (v.sortBy.col == c and (v.sortBy.desc and " v" or " ^") or "") .. "|r")
 		end
+		-- (the box of details: on the row that still shows its recipe, else shut)
+		local box = v.detail
+		if box.key then
+			local hit
+			for _, row in ipairs(rows) do
+				if row:IsShown() and row.data and row.data.spell == box.key then hit = row end
+			end
+			if hit then box:Open(hit, box.key, Craft.DetailLines(hit.data, "Who can make it", prof.camp)) else box:Close() end
+		end
+	end
+
+	function v.Refresh()
+		if not panel then return end
+		v.dirty = false
+		local read
+		v.sections, read = Rebuild()
+		Paint()
+		local list = v.list
 		countText:SetText(not next(DT.Recipes or {}) and (GREY .. "No recipes known yet. DawnTools does not come with them: they reach you from guild members, with the game database shared (/dt db).|r")
 			or ("%d recipes%s"):format(#list, read and (", %d of them known to this character"):format(Count(Me().ids) > 0 and (function()
 			local n = 0
@@ -730,6 +868,12 @@ local function NewView(prof)
 	function v.Build(parent)
 		panel = parent
 		v.panel = panel
+		v.detail = DT.UI:DetailBox(panel)
+		-- (the sort of this table last time: a column number that is gone falls back to the default)
+		local saved = Craft.db and Craft.db.sorts and Craft.db.sorts[v.key]
+		if type(saved) == "table" and type(saved.col) == "number" and COLS[saved.col] then
+			v.sortBy = { col = saved.col, desc = saved.desc and true or false }
+		end
 		side = CreateFrame("Frame", nil, panel)
 		side:SetPoint("TOPLEFT", 0, -2)
 		side:SetPoint("BOTTOMLEFT", 0, 0)
@@ -744,6 +888,7 @@ local function NewView(prof)
 		search:SetAutoFocus(false)
 		search:HookScript("OnTextChanged", function() -- (hooked: the template's own handler shows the "Search" hint)
 			v.offset, v.dirty = 0, true
+			if v.Refresh then v.Refresh() end -- (at once: it only goes through the rows there are)
 		end)
 		search:SetScript("OnEnterPressed", search.ClearFocus)
 		search:SetScript("OnEscapePressed", function(self)
@@ -762,7 +907,7 @@ local function NewView(prof)
 		-- (top right: what the red star before a "Where" means)
 		local star = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 		star:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -12, -8)
-		star:SetText(DT.Food and DT.Food.STAR_NOTE or "")
+		star:SetText(DT.Food and DT.Food.STAR_SHORT or "") -- (short: the row of boxes is beside it; in full on the hover of a Where)
 		v.starText = star
 		countText:SetPoint("RIGHT", star, "LEFT", -8, 0)
 		countText:SetJustifyH("LEFT")
@@ -786,8 +931,13 @@ local function NewView(prof)
 					-- (names, skill and cost from the least; the profits, "this character" and "who can make it" from the most)
 					v.sortBy.col, v.sortBy.desc = c, DESC_FIRST[col[1]] or false
 				end
+				if Craft.db then
+					Craft.db.sorts = Craft.db.sorts or {}
+					Craft.db.sorts[v.key] = { col = v.sortBy.col, desc = v.sortBy.desc }
+				end
 				v.Refresh()
 			end)
+			Craft.HeadTip(h, col[1])
 			v.heads[c] = h
 			x = x + math.max(0, col[2])
 		end
@@ -809,14 +959,14 @@ local function NewView(prof)
 			value = math.floor(value + 0.5)
 			if value == v.offset then return end -- (Refresh sets the bar too)
 			v.offset = value
-			v.Refresh()
+			Paint()
 		end)
 		panel:EnableMouseWheel(true)
 		panel:SetScript("OnMouseWheel", function(_, delta)
 			v.offset = v.offset - delta * 3
-			v.Refresh()
+			Paint()
 		end)
-		panel:SetScript("OnSizeChanged", v.Refresh)
+		panel:SetScript("OnSizeChanged", Paint)
 		local nextUpdate = 0
 		DT.OnUpdate(panel, "tab: Craft", function()
 			if not v.dirty or GetTime() < nextUpdate then return end
@@ -847,9 +997,13 @@ for _, prof in ipairs(Craft.PROFESSIONS) do
 		-- (v.shown: this is the sub-tab being looked at; another one, or another tab, and it rests)
 		onShow = function()
 			v.shown, v.stale = true, true -- (what is in the bags may have changed since it was last looked at)
+			if v.detail then v.detail:Close() end
 			v.Refresh()
 		end,
-		onHide = function() v.shown = false end }
+		onHide = function()
+			v.shown = false
+			if v.detail then v.detail:Close() end
+		end }
 end
 Craft.views = views
 
@@ -877,6 +1031,7 @@ DT:RegisterModule("crafts", {
 		DT:On("TRADE_SKILL_LIST_UPDATE", Soon)
 		-- (prices changed, an item's name arrived: the sums and names are worked out again)
 		DT:On("DT_MARKET_UPDATE", Stale)
+		DT:On("DT_FAVS", Stale) -- (the star before an item's name)
 		-- (only for an item one of these tabs asked about: the game sends this for every item anybody looks at)
 		DT:On("GET_ITEM_INFO_RECEIVED", function(item) if Craft.asked[item] then Stale() end end)
 		-- (Cooking's switch is the one this goes by: switched on, what I know is told)

@@ -19,7 +19,7 @@ local ABOUT = {
 	world = "Every NPC, quest, item, zone and dungeon: search, waypoints, chains, sources, boss loot.",
 	combat = "Who killed you, whom you killed, and how.",
 	bis = "The best gear for your spec: of what you own and of a pre-raid list, with what to get next.",
-	tools = "Small helpers: range, the five-second rule, a target tracker, enemies in sight, chat history, the carrot.",
+	tools = "Small helpers: range, FPS, the five-second rule, your stats, a target tracker, enemies in sight, chat history and layouts, gathering highlights, a trinket swap.",
 	settings = "Tabs, modules, and each module's switches.",
 }
 
@@ -107,7 +107,7 @@ local function Build(parent)
 	H.forWhom = Text("GameFontHighlight", 76, -34, "Built for |cffffd100Running Dawn|r")
 	H.byWhom = Text("GameFontHighlight", 76, -52, "Built by |cffffd100Forgehaven|r")
 	Text("GameFontHighlightSmall", 8, -84, "|cff888888Prices, inventories and the rest stay on your own machine, except what you agreed to share with the guild\n"
-		.. "(auction prices, and which food you can cook). /dt opens this window; the minimap button too.|r")
+		.. "(the Share question lists all of it; the switch is on the Settings tab). /dt opens this window; the minimap button too.|r")
 	Text("GameFontNormal", 8, -128, "Where things are")
 
 	-- what changed, on the right, moved by the mouse wheel

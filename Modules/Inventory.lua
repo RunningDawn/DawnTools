@@ -37,7 +37,8 @@ local function Count(bags)
 end
 
 local bankOpen
-local function Scan()
+local Scan
+function Scan()
 	local me = I.db.chars[I.me]
 	me.bags = Count(BAGS)
 	-- the bank can only be read while it is open
@@ -47,6 +48,15 @@ local function Scan()
 		if slots > 0 then me.bank, me.bankT = bank, DT.Now() end
 	end
 	dirty = true
+end
+
+-- (a sorted bank fires these once for every slot: one scan a moment after the last of them)
+local scanToken = 0
+local function ScanSoon()
+	if not (C_Timer and C_Timer.After) then return Scan() end
+	scanToken = scanToken + 1
+	local mine = scanToken
+	C_Timer.After(0.3, function() if mine == scanToken then Scan() end end)
 end
 
 -- For the other tabs. Units of an item in a character's bags, and in its bank as last seen
@@ -66,6 +76,9 @@ DawnInventory = { API = {
 local ROW_H, TOP_H = 18, 28
 local panel, search, countText, bar, showButton, menu
 local rows, list, offset = {}, {}, 0
+local unseen = {} -- characters whose bank was not seen yet (named in the count line)
+local heads = {}
+local waiting = {} -- [itemID] = true: drawn without its name or colour; GET_ITEM_INFO_RECEIVED for it redraws
 local Refresh
 
 -- Item, then this selection's bags / bank / total, the total over every character, and who holds it
@@ -77,6 +90,9 @@ local COLS = {
 	{ key = "all", title = "All chars", x = 420, width = 62, right = true, tip = "On all your characters together, bags and banks." },
 	{ key = "who", title = "Held by", x = 494 }, -- (to the right edge)
 }
+
+local COLBY = {}
+for _, col in ipairs(COLS) do COLBY[col.key] = col end
 
 -- class icon, then the name in the class colour
 local function Label(guid)
@@ -136,7 +152,8 @@ end
 -- Every item is counted over all characters (the "All chars" column, and who holds it); listed are those the
 -- selection has.
 local function Rebuild()
-	local text, byId, unseen = (search:GetText() or ""):lower(), {}, {}
+	local text, byId = (search:GetText() or ""):lower(), {}
+	unseen = {}
 	local show = Shown()
 	for _, guid in ipairs(Guids()) do
 		local c = I.db.chars[guid]
@@ -163,15 +180,27 @@ local function Rebuild()
 	list = {}
 	for id, e in pairs(byId) do
 		if e.listed then
-			e.name = I.db.names[id] or C_Item.GetItemInfo(id) or ("item " .. id)
+			e.name = I.db.names[id] or C_Item.GetItemInfo(id)
+			if not e.name then e.name, waiting[id] = "item " .. id, true end
 			if text == "" or e.name:lower():find(text, 1, true) then list[#list + 1] = e end
 		end
 	end
+	-- (the sort is kept in the module's saved table: a column and which way; names from A, the rest from the most)
+	local sort = type(I.db.sort) == "table" and I.db.sort or {}
+	local key, desc = sort.key, sort.desc
+	if not COLBY[key] then key, desc = "name", false end
 	table.sort(list, function(a, b)
+		local x, y
+		if key == "who" then x, y = #a.who, #b.who
+		elseif key == "total" then x, y = (a.bags or 0) + (a.bank or 0), (b.bags or 0) + (b.bank or 0) -- (no field of its own: the two it adds up)
+		else x, y = a[key], b[key] end
+		if x ~= y then
+			if desc then return x > y end
+			return x < y
+		end
 		if a.name ~= b.name then return a.name < b.name end
 		return a.id < b.id
 	end)
-	return unseen
 end
 
 local function Place(fs, col)
@@ -199,7 +228,7 @@ local function MakeRow(i)
 	row:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		GameTooltip:SetHyperlink("item:" .. self.id)
-		GameTooltip:Show()
+		DT:ItemTipEnd(self, self.id, nil)
 	end)
 	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	row:SetScript("OnMouseUp", function(self, button) if self.id then DT:ItemClick(self.id, nil, button) end end)
@@ -211,10 +240,9 @@ local function Number(n)
 	return n > 0 and tostring(n) or "|cff555555-|r"
 end
 
-function Refresh()
+-- repaints the rows from the list already built (the wheel, the bar and a resize come here)
+local function Paint()
 	if not panel then return end
-	dirty = false
-	local unseen = Rebuild()
 	local fit = math.max(1, math.floor((panel:GetHeight() - TOP_H - ROW_H) / ROW_H))
 	local max = math.max(0, #list - fit)
 	offset = math.max(0, math.min(offset, max))
@@ -225,13 +253,17 @@ function Refresh()
 	for i = 1, math.max(fit, #rows) do
 		local e = i <= fit and list[offset + i]
 		local row = rows[i] or (e and MakeRow(i))
-		if row then row:SetShown(e and true or false) end
+		if row then
+			if GameTooltip.IsOwned and GameTooltip:IsOwned(row) then GameTooltip:Hide() end
+			row:SetShown(e and true or false)
+		end
 		if e then
 			local _, _, quality, _, _, _, _, _, _, icon = C_Item.GetItemInfo(e.id)
+			if not quality then waiting[e.id] = true end
 			local color = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality] and ITEM_QUALITY_COLORS[quality].hex or "|cffffffff"
 			local cells = row.cols
 			row.id = e.id
-			cells.name:SetText((icon and ("|T%s:14|t "):format(icon) or "") .. color .. e.name .. "|r")
+			cells.name:SetText((icon and ("|T%s:14|t "):format(icon) or "") .. DT.Favs.Star(e.id) .. color .. e.name .. "|r")
 			cells.bags:SetText(Number(e.bags))
 			cells.bank:SetText(Number(e.bank))
 			cells.total:SetText(tostring(e.bags + e.bank))
@@ -240,9 +272,21 @@ function Refresh()
 			cells.who:SetText(table.concat(e.who, ", "))
 		end
 	end
+	local sort = type(I.db.sort) == "table" and I.db.sort or {}
+	for key, h in pairs(heads) do
+		h.text:SetText(COLBY[key].title .. (sort.key == key and (sort.desc and " v" or " ^") or (key == "name" and not sort.key and " ^" or "")))
+	end
 	showButton.label:SetText(Shown() == "all" and "All characters" or Label(Shown()))
 	countText:SetText(("%d items"):format(#list)
 		.. (#unseen > 0 and ("  |cff888888Bank not seen yet on: " .. table.concat(unseen, ", ") .. " (open it once)|r") or ""))
+end
+
+-- the list is rebuilt, then painted
+function Refresh()
+	if not panel then return end
+	dirty = false
+	Rebuild()
+	Paint()
 end
 I.Refresh = Refresh
 
@@ -357,9 +401,35 @@ local function Build(parent)
 	head:SetPoint("TOPLEFT", 0, -TOP_H)
 	head:SetPoint("RIGHT", -12, 0)
 	for _, col in ipairs(COLS) do
-		local fs = head:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-		Place(fs, col)
-		fs:SetText(col.title)
+		-- click to sort, again to turn it round
+		local h = CreateFrame("Button", nil, head)
+		h:SetHeight(ROW_H)
+		h:SetPoint("LEFT", col.x, 0)
+		if col.width then h:SetWidth(col.width) else h:SetPoint("RIGHT", 0, 0) end
+		h.text = h:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		h.text:SetAllPoints()
+		h.text:SetJustifyH(col.right and "RIGHT" or "LEFT")
+		h.text:SetWordWrap(false)
+		h:SetScript("OnClick", function()
+			local sort = I.db.sort
+			if not sort then sort = { key = "name", desc = false }; I.db.sort = sort end
+			if sort.key == col.key then
+				sort.desc = not sort.desc
+			else
+				sort.key, sort.desc = col.key, col.key ~= "name"
+			end
+			offset = 0
+			Refresh()
+		end)
+		if col.tip then
+			h:SetScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:AddLine(col.tip, 1, 1, 1, true)
+				GameTooltip:Show()
+			end)
+			h:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		end
+		heads[col.key] = h
 	end
 
 	bar = CreateFrame("Slider", nil, panel)
@@ -379,14 +449,14 @@ local function Build(parent)
 		value = math.floor(value + 0.5)
 		if value == offset then return end -- (Refresh sets the bar too)
 		offset = value
-		Refresh()
+		Paint()
 	end)
 	panel:EnableMouseWheel(true)
 	panel:SetScript("OnMouseWheel", function(_, delta)
 		offset = offset - delta * 3
-		Refresh()
+		Paint()
 	end)
-	panel:SetScript("OnSizeChanged", Refresh)
+	panel:SetScript("OnSizeChanged", Paint)
 	local nextUpdate = 0
 	DT.OnUpdate(panel, "tab: Inventory", function()
 		if GetTime() < nextUpdate then return end
@@ -413,9 +483,14 @@ DT:RegisterModule("inventory", {
 		if UnitFullName then first, surname = UnitFullName("player") end
 		me.name = (first or "?") .. (surname and surname ~= "" and (" " .. surname) or "")
 		me.class = select(2, UnitClass("player"))
+		-- (an item the game had not told of yet: its colour and icon are drawn once it has)
+		DT:On("GET_ITEM_INFO_RECEIVED", function(id)
+			if waiting[id] then waiting[id], dirty = nil, true end
+		end)
+		DT:On("DT_FAVS", function() dirty = true end)
 		DT:On("BAG_UPDATE_DELAYED", Scan)
-		DT:On("PLAYERBANKSLOTS_CHANGED", Scan)
-		DT:On("PLAYERREAGENTBANKSLOTS_CHANGED", Scan)
+		DT:On("PLAYERBANKSLOTS_CHANGED", ScanSoon)
+		DT:On("PLAYERREAGENTBANKSLOTS_CHANGED", ScanSoon)
 		DT:On("BANKFRAME_OPENED", function()
 			bankOpen = true
 			Scan()

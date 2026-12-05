@@ -19,9 +19,11 @@ local DB, DBL = DT.DB, DT.DBLogic
 --     names[itemID] = name
 -- Catches are counters of the game database, one per spot and origin (a random number per install: never a name):
 --   "fcatch:<n>:<origin>" = casts, { item, qty, item, qty, ... }, the lowest fishing skill a catch was made at, the
---   spot's name (DBLogic.Pack). n is a number made of the spot's name, so that every install writes the same key for
---   the same spot. A spot is "Zone, Subzone" as the game names it (a client in another language has its own).
---   F.Catches() adds every origin's up: { [spot] = { casts, items = { [itemID] = qty }, skill, mine = my casts } }.
+--   spot's name, casts where the fish got away, casts where the bobber was clicked wrong (DBLogic.Pack; the last two
+--   come after the fields an older version reads, which ignores them). n is a number made of the spot's name, so that
+--   every install writes the same key for the same spot; of two names that make the same n, the second is made into
+--   a number with a "#" added. A spot is "Zone, Subzone" as the game names it (a client in another language has its own).
+--   F.Catches() adds every origin's up: { [spot] = { casts, items = { [itemID] = qty }, skill, mine = my casts, away, missed } }.
 local MAX_KINDS = 100 -- ponytail: a spot's row holds the commonest 100 kinds of catch (a row may be 2000 bytes); more is junk
 
 -- { raw fish, cooked, cooking skill, { extra mat, qty }... }
@@ -71,8 +73,8 @@ local WATERS = {
 	{ 25, { "Zephras Isle" }, {} }, { 225, { "Riverglades" }, {} }, { 425, { "Hyjal" }, {} },
 }
 -- What raises fishing skill: { item, bonus, kind, where it comes from in the old world }
--- ponytail: sources from memory of the old world; Forever may hand them out elsewhere. The link on each row
--- (click it) leads to the item's page.
+-- ponytail: sources from memory of the old world; Forever may hand them out elsewhere. Shift-right-click a row
+-- for the item's page.
 local GEAR = {
 	{ 6533, 100, "Lure", "Fishing suppliers (limited stock); murlocs and naga drop it" },
 	{ 6532, 75, "Lure", "Fishing suppliers" },
@@ -137,7 +139,7 @@ end
 local function Text(id)
 	local name, quality, icon = Info(id)
 	local color = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality] and ITEM_QUALITY_COLORS[quality].hex or "|cffffffff"
-	return (icon and ("|T%s:14|t "):format(icon) or "") .. color .. (name or Name(id)) .. "|r"
+	return (icon and ("|T%s:14|t "):format(icon) or "") .. DT.Favs.Star(id) .. color .. (name or Name(id)) .. "|r"
 end
 
 -- a price: white from the auction house, grey with "v" when only a vendor's
@@ -174,7 +176,11 @@ local function Recipes(fish)
 end
 
 -- the best of them at today's prices: recipe, what cooking adds per fish (can be negative)
+-- (worked out once per fish for the length of one Rebuild: cooked is a table then, else nil)
+local cooked
 local function BestCooked(fish)
+	local hit = cooked and cooked[fish]
+	if hit then return hit[1], hit[2] end
 	local best, bestGain
 	for _, rec in ipairs(Recipes(fish)) do
 		local cost = 0
@@ -182,22 +188,8 @@ local function BestCooked(fish)
 		local gain = (Worth(rec.out) * rec.q - cost) / rec.n - Worth(fish)
 		if not best or gain > bestGain then best, bestGain = rec, gain end
 	end
+	if cooked then cooked[fish] = { best, bestGain } end
 	return best, bestGain
-end
-
-local function IsFish(id)
-	for _, c in ipairs(COOKED) do
-		if c[1] == id then return true end
-	end
-	for _, other in ipairs(OTHER) do
-		if other == id then return true end
-	end
-	for _, rec in pairs(F.db.recipes) do
-		for _, r in ipairs(rec.r) do
-			if r[1] == id then return true end
-		end
-	end
-	return false
 end
 
 -- the fishing skill a spot ("Zone" or "Zone, Subzone") asks for, by the list: the subzone's where it has one of
@@ -228,8 +220,8 @@ local function Plain(text) -- (a name as it is kept: no colour code, link or lin
 	return (tostring(text or ""):gsub("[|%c]", ""):sub(1, 60))
 end
 
-local function Key(spot)
-	return ("fcatch:%d:%s"):format(tonumber(DBL.Hash(spot):sub(1, 6), 16), DB.Origin())
+local function Key(spot, alt)
+	return ("fcatch:%d:%s"):format(tonumber(DBL.Hash(alt and spot .. "#" or spot):sub(1, 6), 16), DB.Origin())
 end
 F.Key = Key
 
@@ -245,10 +237,26 @@ local function Parse(text)
 		if type(flat[i]) ~= "number" or type(flat[i + 1]) ~= "number" or flat[i + 1] < 0 or flat[i + 1] >= 1e7 then return nil end
 		items[flat[i]] = flat[i + 1]
 	end
-	return { casts = v[1], items = items, skill = type(v[3]) == "number" and v[3] > 0 and v[3] < 1000 and v[3] or nil, name = Plain(v[4]) }
+	local function Count(n) return type(n) == "number" and n >= 0 and n < 1e7 and n or 0 end
+	return { casts = v[1], items = items, skill = type(v[3]) == "number" and v[3] > 0 and v[3] < 1000 and v[3] or nil, name = Plain(v[4]),
+		away = Count(v[5]), missed = Count(v[6]) }
 end
 
--- my counter of a spot written: c = { casts, items, skill }
+-- where my counter of a spot is kept: its key, and its row (nil: none yet). Another name that makes the same short
+-- key keeps it; this one takes the key of its name with a "#" added.
+-- ponytail: a third name of the same key is merged with the second
+local function Slot(spot)
+	local key = Key(spot)
+	local row = DB.Row(key)
+	local p = row and Parse(row.v)
+	if p and p.name ~= spot then
+		key = Key(spot, true)
+		row = DB.Row(key)
+	end
+	return key, row
+end
+
+-- my counter of a spot written: c = { casts, items, skill, away, missed }
 local function Save(spot, c)
 	local ids = {}
 	for id in pairs(c.items) do ids[#ids + 1] = id end
@@ -260,7 +268,8 @@ local function Save(spot, c)
 	table.sort(ids)
 	local flat = {}
 	for _, id in ipairs(ids) do flat[#flat + 1], flat[#flat + 2] = id, c.items[id] end
-	DB.Put(Key(spot), DBL.Pack({ c.casts, flat, c.skill, spot }, 4))
+	-- (a count of none is left out, so that a row without them is what an older version writes)
+	DB.Put((Slot(spot)), DBL.Pack({ c.casts, flat, c.skill, spot, c.away and c.away > 0 and c.away or nil, c.missed and c.missed > 0 and c.missed or nil }, 6))
 end
 
 local sums = {} -- { stamp, by }: worked out once until the store changes
@@ -273,10 +282,10 @@ function F.Catches()
 		if p then
 			local c = by[p.name]
 			if not c then
-				c = { casts = 0, items = {}, mine = 0 }
+				c = { casts = 0, items = {}, mine = 0, away = 0, missed = 0 }
 				by[p.name] = c
 			end
-			c.casts = c.casts + p.casts
+			c.casts, c.away, c.missed = c.casts + p.casts, c.away + p.away, c.missed + p.missed
 			if origin == me then c.mine = c.mine + p.casts end
 			for id, qty in pairs(p.items) do c.items[id] = (c.items[id] or 0) + qty end
 			if p.skill and (not c.skill or p.skill < c.skill) then c.skill = p.skill end
@@ -299,14 +308,15 @@ function F.Migrate(db)
 				id, qty = tonumber(id), tonumber(qty)
 				if id and id > 0 and qty and qty >= 0 and qty < 1e7 then items[id] = math.floor(qty) end
 			end
-			local row = DB.Row(Key(spot))
+			local _, row = Slot(spot)
 			local have = row and Parse(row.v)
+			local away, missed = have and have.away, have and have.missed
 			if have then
 				casts = math.max(casts, have.casts)
 				for id, qty in pairs(have.items) do items[id] = math.max(items[id] or 0, qty) end
 				if have.skill and (not skill or have.skill < skill) then skill = have.skill end
 			end
-			Save(spot, { casts = casts, items = items, skill = skill })
+			Save(spot, { casts = casts, items = items, skill = skill, away = away, missed = missed })
 		end
 	end
 	db.catches = nil
@@ -336,19 +346,17 @@ local function Spots()
 		table.sort(fish, function(a, b) return a[3] > b[3] end)
 		local ids = {}
 		for id in pairs(c.items) do ids[#ids + 1] = id end
-		spots[#spots + 1] = { name = name, zone = zone, skill = Need(name), caught = c.skill, casts = c.casts, mine = c.mine, per = per / c.casts, fish = fish, best = Dearest(ids) }
+		spots[#spots + 1] = { name = name, zone = zone, skill = Need(name), caught = c.skill, casts = c.casts, mine = c.mine, away = c.away, missed = c.missed, per = per / c.casts, fish = fish, best = Dearest(ids) }
 	end
 	for _, w in ipairs(WATERS) do
 		for _, zone in ipairs(w[2]) do
-			do
-				local per, fish = 0, {}
-				for _, id in ipairs(w[3]) do
-					per = per + Worth(id) / #w[3]
-					fish[#fish + 1] = { id, 1 / #w[3], Worth(id) }
-				end
-				table.sort(fish, function(a, b) return a[3] > b[3] end)
-				spots[#spots + 1] = { name = zone, zone = zone:match("^(.-), ") or zone, skill = w[1], per = per, fish = fish, best = Dearest(w[3]) }
+			local per, fish = 0, {}
+			for _, id in ipairs(w[3]) do
+				per = per + Worth(id) / #w[3]
+				fish[#fish + 1] = { id, 1 / #w[3], Worth(id) }
 			end
+			table.sort(fish, function(a, b) return a[3] > b[3] end)
+			spots[#spots + 1] = { name = zone, zone = zone:match("^(.-), ") or zone, skill = w[1], per = per, fish = fish, best = Dearest(w[3]) }
 		end
 	end
 	table.sort(spots, function(a, b)
@@ -405,27 +413,43 @@ function FishingSkill(withBonus)
 	return level and (level + (withBonus and bonus or 0)) or nil
 end
 
+-- one more cast at the water I stand at; kind: "away" or "missed" for a cast that caught nothing (no loot window)
+local function Cast(kind)
+	local spot = Plain(Spot())
+	local _, row = Slot(spot)
+	local c = row and Parse(row.v) or { casts = 0, items = {} }
+	c.casts = c.casts + 1
+	if kind then
+		c[kind] = (c[kind] or 0) + 1
+	else
+		for slot = 1, GetNumLootItems() do
+			local link = GetLootSlotLink(slot)
+			local id = link and tonumber(link:match("item:(%d+)"))
+			if id then
+				local _, _, qty = GetLootSlotInfo(slot)
+				c.items[id] = (c.items[id] or 0) + (qty or 1)
+				F.db.names[id] = link:match("%[(.-)%]") or F.db.names[id]
+			end
+		end
+		local skill = FishingSkill()
+		if skill and (not c.skill or skill < c.skill) then c.skill = skill end
+	end
+	Save(spot, c)
+	dirty = true
+end
+
 local looting
 local function Catch()
 	if looting or not (IsFishingLoot and IsFishingLoot()) then return end
 	looting = true -- (the game may announce one loot window more than once)
-	local spot = Plain(Spot())
-	local row = DB.Row(Key(spot))
-	local c = row and Parse(row.v) or { casts = 0, items = {} }
-	c.casts = c.casts + 1
-	for slot = 1, GetNumLootItems() do
-		local link = GetLootSlotLink(slot)
-		local id = link and tonumber(link:match("item:(%d+)"))
-		if id then
-			local _, _, qty = GetLootSlotInfo(slot)
-			c.items[id] = (c.items[id] or 0) + (qty or 1)
-			F.db.names[id] = link:match("%[(.-)%]") or F.db.names[id]
-		end
-	end
-	local skill = FishingSkill()
-	if skill and (not c.skill or skill < c.skill) then c.skill = skill end
-	Save(spot, c)
-	dirty = true
+	Cast()
+end
+
+-- a fish that got away, a bobber clicked too early or too late: the game says so, and there is no loot window
+local function Failed(_, msg)
+	if (issecretvalue and issecretvalue(msg)) or type(msg) ~= "string" then return end
+	if ERR_FISH_ESCAPED and msg == ERR_FISH_ESCAPED then Cast("away")
+	elseif ERR_FISH_NOT_HOOKED and msg == ERR_FISH_NOT_HOOKED then Cast("missed") end
 end
 
 -- the Cooking window: what this account can cook
@@ -454,7 +478,7 @@ local function ReadCooking()
 end
 
 ---------------------------------------------------------------------------
--- The tab: two tables, "Fish" and "Spots"
+-- The tab: four tables, "Spots", "Fish", "Gear" and "History"
 ---------------------------------------------------------------------------
 
 local ROW_H, TOP_H = 18, 48 -- (top: the buttons and the search box, then a line of notes)
@@ -479,13 +503,14 @@ local VIEWS = {
 	gear = {
 		{ title = "Item", width = 230 }, { title = "Fishing", width = 60, right = true }, { title = "Kind", width = 60 },
 		{ title = "You have", width = 70, right = true }, { title = "Auction", width = 104, right = true },
-		{ title = "Where it comes from (old world; click the row for a link)", width = 0 },
+		{ title = "Where it comes from (old world; Shift-right-click the row for its web page)", width = 0 },
 	},
 }
 local view = "spots"
 -- per table: the column it is sorted by, and which way
 local sortBy = { spots = { col = 4, desc = true }, history = { col = 4, desc = true }, fish = { col = 2, desc = true }, gear = { col = 2, desc = true } }
-local panel, bar, note, search
+local panel, bar, note, search, canNow
+local only = false -- (the "Can fish now" box: waters my skill can cast at)
 local rows, heads, viewButtons, list, offset = {}, {}, {}, {}, 0
 
 local function Signed(copper)
@@ -501,9 +526,7 @@ local function FishRows()
 	for _, c in ipairs(COOKED) do Add(c[1]) end
 	for _, id in ipairs(OTHER) do Add(id) end
 	for _, c in pairs(F.Catches()) do
-		for id in pairs(c.items) do
-			if IsFish(id) or Auction(id) then Add(id) end
-		end
+		for id in pairs(c.items) do Add(id) end -- (all of it was caught fishing; a reagent only is not here)
 	end
 	local spots, out = Spots(), {}
 	for _, id in ipairs(ids) do
@@ -570,8 +593,7 @@ local function SpotRows(history)
 			fish[i] = ("%s %d%%"):format(Name(s.fish[i][1]), math.floor(s.fish[i][2] * 100 + 0.5))
 		end
 		local levels, lowest = ZoneLevels(s.zone)
-		local own = history
-		local perCast = (own and "" or GREY .. "~|r") .. DT.Money(math.floor(s.per + 0.5))
+		local perCast = (history and "" or GREY .. "~|r") .. DT.Money(math.floor(s.per + 0.5))
 		local perHour = GOLD .. DT.Money(math.floor(s.per * CASTS_PER_HOUR + 0.5)) .. "|r"
 		local best = s.best and (Name(s.best[1]) .. " " .. GREEN .. DT.Money(math.floor(s.best[2] + 0.5)) .. "|r")
 		-- the hover: what | value
@@ -581,21 +603,24 @@ local function SpotRows(history)
 			tips[#tips + 1] = { "Fishing skill", SkillText(s.skill, mine) .. GREY .. ("  (cast from %d)|r"):format(math.max(1, s.skill - 95)) }
 			local chance = Chance(s.skill, mine)
 			if chance then
-				tips[#tips + 1] = { "At your " .. mine .. " (pole, gear and lure counted)", chance >= 100 and (GREEN .. "nothing gets away|r")
+				tips[#tips + 1] = { "At your " .. mine .. " (pole, gear and lure counted)", chance >= 100 and (GREEN .. "nothing should get away|r |cff888888(old-world numbers)|r")
 					or chance > 0 and ("|cffffd100about %d%% of casts land|r"):format(chance) or "|cffff4040cannot cast here yet|r" }
 			end
 		end
 		tips[#tips + 1] = { "Per cast", perCast }
 		tips[#tips + 1] = { "Per hour", perHour .. GREY .. ("  (%d casts)|r"):format(CASTS_PER_HOUR) }
 		local total = history and math.floor(s.per * s.casts + 0.5) or 0
-		if history then tips[#tips + 1] = { "Caught in all", GOLD .. DT.Money(total) .. "|r" .. GREY .. ("  (%d casts)|r"):format(s.casts) } end
+		if history then
+			tips[#tips + 1] = { "Caught in all", GOLD .. DT.Money(total) .. "|r" .. GREY .. ("  (%d casts)|r"):format(s.casts) }
+			tips[#tips + 1] = { "Got away / missed", ("%d / %d"):format(s.away or 0, s.missed or 0) .. GREY .. "  (casts with no catch)|r" }
+		end
 		if best then tips[#tips + 1] = { "Best catch", best } end
 		if s.fish[1] then
 			tips[#tips + 1] = " "
 			tips[#tips + 1] = GOLD .. "What bites|r" .. GREY .. "  (share of casts, price each)|r"
 			for i = 1, math.min(10, #s.fish) do
 				local id, share = s.fish[i][1], s.fish[i][2]
-				tips[#tips + 1] = { "  " .. Name(id), ("%s%s%d%%|r  %s"):format(own and "" or GREY .. "~|r", GREEN, math.floor(share * 100 + 0.5), DT.Money(math.floor(Worth(id) + 0.5))) }
+				tips[#tips + 1] = { "  " .. Name(id), ("%s%s%d%%|r  %s"):format(history and "" or GREY .. "~|r", GREEN, math.floor(share * 100 + 0.5), DT.Money(math.floor(Worth(id) + 0.5))) }
 			end
 			if #s.fish > 10 then tips[#tips + 1] = GREY .. ("  and %d more|r"):format(#s.fish - 10) end
 		end
@@ -607,11 +632,11 @@ local function SpotRows(history)
 			or "~ A guess from the built-in list. What was really caught is under History.") .. "|r"
 		local bites = table.concat(fish, ", ")
 		out[#out + 1] = history and {
-			tips = tips,
+			tips = tips, cast = s.skill and math.max(1, s.skill - 95),
 			s.name, SkillText(s.skill, mine), tostring(s.casts), GOLD .. DT.Money(total) .. "|r", perCast, perHour, best or GREY .. "-|r", bites,
 			sort = { s.name, s.skill or 0, s.casts, total, s.per, s.per, s.best and s.best[2] or 0, bites } }
 		or {
-			tips = tips,
+			tips = tips, cast = s.skill and math.max(1, s.skill - 95),
 			s.name, levels, SkillText(s.skill, mine, true), perCast, perHour, best or GREY .. "-|r", bites,
 			sort = { s.name, lowest, s.skill or 0, s.per, s.per, s.best and s.best[2] or 0, bites } }
 	end
@@ -654,15 +679,12 @@ local function MakeRow(i)
 		for _, t in ipairs(d.tips or {}) do
 			if type(t) == "table" then GameTooltip:AddDoubleLine(t[1], t[2], 0.75, 0.75, 0.75, 1, 1, 1) else GameTooltip:AddLine(t, 1, 1, 1, true) end
 		end
-		if d.id then GameTooltip:AddLine("Click: a link to read up on it.", 0.6, 0.6, 0.6) end
-		GameTooltip:Show()
+		if d.id then DT:ItemTipEnd(self, d.id, nil) else GameTooltip:Show() end
 	end)
 	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	-- a click on an item's row: the link to read up on it
 	row:SetScript("OnMouseUp", function(self, button)
 		local d = self.data
-		if not (d and d.id) or DT:ItemClick(d.id, Name(d.id), button) then return end
-		DT:ShowLink(Name(d.id), DT:ItemLink(d.id))
+		if d and d.id then DT:ItemClick(d.id, Name(d.id), button) end
 	end)
 	-- over the "cooked" columns of the Fish table: the cooked food's own tooltip and link (Refresh places it)
 	row.over = CreateFrame("Frame", nil, row)
@@ -674,14 +696,12 @@ local function MakeRow(i)
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		GameTooltip:SetHyperlink("item:" .. d.cooked)
 		if d.tip then GameTooltip:AddLine(d.tip, 1, 1, 1, true) end
-		GameTooltip:AddLine("Click: a link to read up on it.", 0.6, 0.6, 0.6)
-		GameTooltip:Show()
+		DT:ItemTipEnd(self, d.cooked, nil)
 	end)
 	row.over:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	row.over:SetScript("OnMouseUp", function(_, button)
 		local d = row.data
-		if not (d and d.cooked) or DT:ItemClick(d.cooked, Name(d.cooked), button) then return end
-		DT:ShowLink(Name(d.cooked), DT:ItemLink(d.cooked))
+		if d and d.cooked then DT:ItemClick(d.cooked, Name(d.cooked), button) end
 	end)
 	rows[i] = row
 	return row
@@ -689,7 +709,17 @@ end
 
 -- the rows of the table shown, searched and sorted
 local function Rebuild()
+	cooked = {}
 	list = view == "fish" and FishRows() or view == "gear" and GearRows() or SpotRows(view == "history")
+	cooked = nil
+	local mine = only and (view == "spots" or view == "history") and FishingSkill(true)
+	if mine then
+		local kept = {}
+		for _, d in ipairs(list) do
+			if not d.cast or d.cast <= mine then kept[#kept + 1] = d end -- (a water the list does not know is kept)
+		end
+		list = kept
+	end
 	local q = (search:GetText() or ""):lower()
 	if q ~= "" then
 		local kept = {}
@@ -744,6 +774,8 @@ local function Refresh(scrolled)
 		local d = i <= fit and list[offset + i]
 		local row = rows[i] or (d and MakeRow(i))
 		if row then
+			-- (a tooltip of the row as it was is not left up over another)
+			if row.data ~= (d or nil) and GameTooltip.IsOwned and (GameTooltip:IsOwned(row) or GameTooltip:IsOwned(row.over)) then GameTooltip:Hide() end
 			row.data = d or nil
 			row:SetShown(d and true or false)
 			row.over:SetShown(view == "fish" and d and d.cooked and true or false)
@@ -767,10 +799,11 @@ local function Refresh(scrolled)
 	for key, b in pairs(viewButtons) do
 		if key == view then b:LockHighlight() else b:UnlockHighlight() end
 	end
+	canNow:SetShown(view == "spots" or view == "history")
 	local casts, mine = 0, 0
 	for _, c in pairs(F.Catches()) do casts, mine = casts + c.casts, mine + c.mine end
-	note:SetText(("|cff888888Prices: %s auction house (grey v = vendor only). %d casts counted: %d yours%s (History). ~ = a guess from the built-in list. Skill: green = nothing gets away, yellow = some do, red = cannot cast.|r"):format(
-		DT.Market.HOUSE_NAMES[DT.Market.view] or "?", casts, mine, casts > mine and ", the rest the guild's" or ""))
+	note:SetText(("|cff888888%d listed. Prices: %s auction house (grey v = vendor only). %d casts counted: %d yours%s (History). ~ = a guess from the built-in list. Skill: green = nothing gets away, yellow = some do, red = cannot cast (the old world's numbers: players say Forever asks for more).|r"):format(
+		#list, DT.Market.HOUSE_NAMES[DT.Market.view] or "?", casts, mine, casts > mine and ", the rest the guild's" or ""))
 end
 F.Refresh = Refresh
 F.Spots, F.Name, F.Worth = Spots, Name, Worth -- (for the Zones tab)
@@ -812,6 +845,22 @@ local function Build(parent)
 		self:SetText("")
 		self:ClearFocus()
 	end)
+	canNow = DT:SkinCheckBox(CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate"))
+	canNow:SetSize(22, 22)
+	canNow:SetPoint("LEFT", search, "RIGHT", 10, 0)
+	canNow.label = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	canNow.label:SetPoint("LEFT", canNow, "RIGHT", 2, 0)
+	canNow.label:SetText("Can fish now")
+	canNow:SetScript("OnClick", function(self)
+		only, offset, dirty = self:GetChecked() and true or false, 0, true
+		Refresh()
+	end)
+	canNow:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:AddLine("Only waters where my fishing skill (pole, gear and lure counted) is enough to cast.", 1, 1, 1, true)
+		GameTooltip:Show()
+	end)
+	canNow:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	note = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	note:SetPoint("TOPLEFT", 6, -29)
 	note:SetPoint("RIGHT", panel, "RIGHT", -4, 0)
@@ -860,7 +909,7 @@ local function Build(parent)
 		offset = offset - delta * 3
 		Refresh(true)
 	end)
-	panel:SetScript("OnSizeChanged", Refresh)
+	panel:SetScript("OnSizeChanged", function() Refresh(true) end) -- (a resize only repaints)
 	local nextUpdate = 0
 	DT.OnUpdate(panel, "tab: Fishing", function()
 		if GetTime() < nextUpdate then return end
@@ -890,8 +939,11 @@ DT:RegisterModule("fish", {
 		DT:On("LOOT_READY", Catch)
 		DT:On("LOOT_OPENED", Catch)
 		DT:On("LOOT_CLOSED", function() looting = false end)
+		DT:On("UI_ERROR_MESSAGE", Failed)
+		DT:On("DT_FAVS", function() dirty = true end)
 		-- (a pole taken in hand, a lure put on, a lure bought: the skill colours follow)
-		DT:On("UNIT_INVENTORY_CHANGED", function() dirty = true end)
+		DT:On("UNIT_INVENTORY_CHANGED", function(unit) if unit == "player" then dirty = true end end)
+		DT:On("SKILL_LINES_CHANGED", function() dirty = true end) -- (a point of skill gained)
 		DT:On("BAG_UPDATE_DELAYED", function() dirty = true end)
 		DT:On("TRADE_SKILL_SHOW", function() C_Timer.After(1, ReadCooking) end)
 		DT:On("DT_MARKET_UPDATE", function() dirty = true end)
@@ -900,7 +952,7 @@ DT:RegisterModule("fish", {
 		end)
 	end,
 	selfTest = function(_, Try)
-		for _, v in ipairs({ "fish", "spots", "gear" }) do
+		for _, v in ipairs({ "fish", "spots", "gear", "history" }) do
 			Try("fish tab, " .. v, function()
 				local was = view
 				view = v

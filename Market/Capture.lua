@@ -10,7 +10,6 @@ local M = { items = {}, callbacks = {} }
 DT.Market = M
 
 local REFRESH = 900         -- an unchanged price is recorded again after this long, so its age stays honest
-local AUCTIONATOR = "Auctionator"
 local AH = C_AuctionHouse
 
 ---------------------------------------------------------------------------
@@ -63,14 +62,15 @@ end
 -- The house the player named for this auctioneer wins. Otherwise an auctioneer of the other faction, or of
 -- none, is the cross-faction house.
 -- ponytail: rests on the auctioneer's faction as the game reports it (not reported = my own house). If Forever
--- reports it otherwise, the "Here:" button on the Market tab sets it right, once per auctioneer.
+-- reports it otherwise, the "Wrong house?" button on the Market tab ("You are at:" names the house it is taken
+-- for) sets it right, once per auctioneer.
 local function Detect()
 	local known = M.db.auctioneers[Auctioneer()]
 	if known then return known end
 	local theirs = UnitFactionGroup and UnitFactionGroup("npc")
 	if theirs and theirs ~= UnitFactionGroup("player") then return "X" end
 	-- the goblin towns' auctioneers report no faction at all: known by the place
-	-- ponytail: English place names; another language's client uses the "Here:" button
+	-- ponytail: English place names; another language's client uses the "Wrong house?" button
 	local sub, zone = GetSubZoneText and GetSubZoneText() or "", GetZoneText and GetZoneText() or ""
 	for _, town in ipairs({ "Booty Bay", "Gadgetzan", "Everlook" }) do
 		if sub:find(town, 1, true) or zone:find(town, 1, true) then return "X" end
@@ -94,7 +94,8 @@ end
 
 -- Item names and classes, for the search box. The game may not know an item yet: those are asked for a few
 -- at a time and filled in when GET_ITEM_INFO_RECEIVED says so (or when a row showing them is drawn).
-local queue, queued = {}, {}
+-- (queued: asked for and waiting; tries: how often an item was put in the queue, the third is the last)
+local queue, queued, tries = {}, {}, {}
 
 local function Info(id)
 	for _, items in pairs(M.db.houses) do
@@ -113,14 +114,16 @@ local function Pump()
 	for _ = 1, 25 do
 		local id = table.remove(queue)
 		if not id then return end
-		if Info(id) then queued[id] = nil else C_Item.RequestLoadItemDataByID(id) end
+		-- (an item the game does not answer for is let go of: asked again the next time it is met, up to 3 times)
+		queued[id] = nil
+		if Info(id) then tries[id] = nil else C_Item.RequestLoadItemDataByID(id) end
 	end
 	C_Timer.After(1, Pump)
 end
 
 function M:Resolve(id)
-	if Info(id) or queued[id] then return end
-	queued[id] = true
+	if Info(id) or queued[id] or (tries[id] or 0) >= 3 then return end
+	queued[id], tries[id] = true, (tries[id] or 0) + 1
 	queue[#queue + 1] = id
 	if #queue == 1 then C_Timer.After(1, Pump) end
 end
@@ -132,21 +135,28 @@ function M:Accepted(ob, mine)
 	stats.n = stats.n + 1
 	if not ob.loc and ob.t > (self.db.newest or 0) then self.db.newest = ob.t end
 	self:Resolve(ob.id)
+	if not mine then
+		-- (a guild member's newer price is no look of mine: the stock I counted is not of this one)
+		local item = self:House(ob.h)[ob.id]
+		if item and item.t == ob.t then item.u = nil end
+	end
 	if mine and not ob.loc then self.Sync:Queue(ob) end
 	self:Touch()
 end
 
-local function Fresh(id, price, now)
-	local item = M:House(Here())[id]
-	return item and item.p == price and item.t and now - item.t < REFRESH
-end
-
--- A price this player sees right now.
+-- A price this player sees right now. qty: all the units seen in that look (the sum over its auctions); kept as
+-- item.q, and as item.u ("stock": how many were up at my last look; local: an older version reads no extra field).
 function M:Record(id, price, qty)
 	local now = DT.Now()
-	if Fresh(id, price, now) then return end
+	local items = self:House(Here())
+	local item = items[id]
+	if item and item.p == price and item.t and now - item.t < REFRESH then
+		item.u = qty -- (the price is not recorded again, the count is)
+		return
+	end
 	local ob = { id = id, p = price, q = qty, t = now, o = DT.me, h = Here() }
-	if L.Observe(self:House(ob.h), ob, now, true) then
+	if L.Observe(items, ob, now, true) then
+		if items[id].t == now then items[id].u = qty end -- (not when the price stayed one that is newer)
 		DT:Debug("market", "saw item %d at %dc, %d listed", id, price, qty) -- (no money text: built for every price of a scan, shown or not)
 		self:Accepted(ob, true)
 	end
@@ -192,13 +202,12 @@ end
 local low = {} -- [itemID] = lowest price in the list being read
 local function Browse(rows)
 	if not rows then low = {} end -- a new list
-	local now = DT.Now()
 	for _, row in ipairs(rows or AH.GetBrowseResults()) do
 		local key, price = row.itemKey, row.minPrice
 		local id = key and key.itemID
 		if id and price and price > 0 and (row.totalQuantity or 0) > 0 and not (low[id] and low[id] <= price) then
 			low[id] = price
-			if not Fresh(id, price, now) then M:Record(id, price, row.totalQuantity) end
+			M:Record(id, price, row.totalQuantity)
 		end
 	end
 end
@@ -226,6 +235,7 @@ local function Replicate()
 	if n == 0 then return end -- (not there yet: the event comes again when it is)
 	replicating = true
 	if not (scan and scan.full) then M.db.lastFull = DT.Now() end -- (another addon's: the wait is the same)
+	local ids, j -- (once all is read: the items to record, a slice of them a frame)
 	local function Slice()
 		-- The auction house closed half way: what was read is thrown away. The lowest of half the auctions
 		-- is not the lowest price, and where it belongs is no longer known.
@@ -233,20 +243,32 @@ local function Replicate()
 			replicating = false
 			return
 		end
+		if ids then
+			for _ = 1, 300 do
+				j = j + 1
+				local id = ids[j]
+				if not id then
+					replicating, lastRead = false, GetTime()
+					if scan and scan.full then StopScan(("Full scan done: %d auctions, %d items."):format(n, #ids)) end
+					return
+				end
+				M:Record(id, min[id], qty[id])
+			end
+			if scan and scan.full then
+				M.scanStatus = ("Full scan: recording %d of %d items..."):format(j, #ids)
+				M:Touch()
+			end
+			return C_Timer.After(0, Slice)
+		end
 		if scan and scan.full then
 			M.scanStatus = ("Full scan: reading %d of %d auctions..."):format(i, n)
 			M:Touch()
 		end
 		for _ = 1, 2000 do
 			if i >= n then
-				local items = 0
-				for id, price in pairs(min) do
-					items = items + 1
-					M:Record(id, price, qty[id])
-				end
-				replicating, lastRead = false, GetTime()
-				if scan and scan.full then StopScan(("Full scan done: %d auctions, %d items."):format(n, items)) end
-				return
+				ids, j = {}, 0
+				for id in pairs(min) do ids[#ids + 1] = id end
+				return C_Timer.After(0, Slice)
 			end
 			local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, id = AH.GetReplicateItemInfo(i)
 			i = i + 1
@@ -331,71 +353,47 @@ local function ScanAnswer()
 	if scan then scan.waiting = false end
 end
 
--- Auctionator's own price history, for this player alone. It keeps, per item and day, the lowest price it saw
--- (and the most listed), but not the time of day. So each of its days becomes one price in our history,
--- placed in the middle of that day, shown as seen by "Auctionator", and never sent to the guild.
--- This reads Auctionator's price table directly (its API cannot list items or days): the layout is
---   Auctionator.Database.db["<itemID>"] = { m = last price, h = { ["<day>"] = high }, l = { low }, a = { listed } }
--- with day = days since Auctionator.Constants.SCAN_DAY_0. Anything unexpected and the import quietly stops.
+-- Auctionator's latest prices, for this player alone. Only its public API is asked (nothing of its own tables is
+-- read): when it updated, the price it holds for each item that has a row in the house shown here, and for
+-- each favourite, a slice of them a frame. A price is taken only where it is newer than ours; its age is in days,
+-- so it is placed that many days (and half a day, the middle of its day) back, with no observer, and never sent to
+-- the guild (loc: not queued, and left out of what is sent when asked for).
 local importing = false
 local function Import()
-	local A = Auctionator
-	local source = A and A.Database and A.Database.db
-	local day0 = A and A.Constants and A.Constants.SCAN_DAY_0
-	if importing or not M.db.settings.auctionator or type(source) ~= "table" or type(day0) ~= "number" then return end
+	local api = Auctionator and Auctionator.API and Auctionator.API.v1
+	local Price, Age = api and api.GetAuctionPriceByItemID, api and api.GetAuctionAgeByItemID
+	if importing or not M.db.settings.auctionator or type(Price) ~= "function" or type(Age) ~= "function" then return end
 	importing = true
-	-- ponytail: Auctionator keeps one price per item for the whole realm, whichever house it scanned; its
-	-- history is filed under my faction's house.
-	local own = M:House(M.faction)
-	local key, taken = nil, 0
-	local function One(id, data, now)
-		-- a latest price that came from Auctionator is worked out afresh (its time of day is our guess)
-		local item = own[id]
-		if item and item.o == AUCTIONATOR then item.t = nil end
-		local newest = -1
-		for day in pairs(data.h) do newest = math.max(newest, tonumber(day) or -1) end
-		for day, high in pairs(data.h) do
-			local d = tonumber(day)
-			-- the newest day's price is the last one seen; an older day's is its lowest
-			local price = d == newest and data.m or (type(data.l) == "table" and data.l[day]) or high
-			if d and type(price) == "number" and price > 0 then
-				local start = day0 + d * L.DAY
-				local t = math.floor(start + math.max(0, math.min(now - start, L.DAY)) / 2)
-				local qty = type(data.a) == "table" and tonumber(data.a[day]) or 0
-				if L.Observe(own, { id = id, p = price, q = qty, t = t, o = AUCTIONATOR, loc = true }, now, true) then
-					taken = taken + 1
-				end
-			end
-		end
-		M:Resolve(id)
+	-- (its prices are of my own faction's house, whichever one the window shows)
+	local own, ids, i, taken = M.faction and M:House(M.faction) or M.items, {}, 0, 0
+	for id in pairs(own) do ids[#ids + 1] = id end
+	for id in pairs(DT.Favs.All()) do
+		if not own[id] then ids[#ids + 1] = id end
 	end
-	local Slice
 	local function Step()
 		local now = DT.Now()
-		for _ = 1, 500 do
-			local data
-			key, data = next(source, key)
-			if key == nil then
+		for _ = 1, 300 do
+			i = i + 1
+			local id = ids[i]
+			if not id then
 				importing = false
-				DT:Debug("market", "took %d daily prices from Auctionator", taken)
+				DT:Debug("market", "took %d prices from Auctionator", taken)
 				if taken > 0 then M:Touch() end
 				return
 			end
-			local id = tonumber(key) -- gear by item level ("g:...") and pets ("p:...") are skipped
-			if id and type(data) == "table" and type(data.h) == "table" then One(id, data, now) end
+			local ok, price, age = pcall(function() return Price("DawnTools", id), Age("DawnTools", id) end)
+			if ok and type(price) == "number" and price > 0 and type(age) == "number" and age >= 0 then
+				local t, item = math.floor(now - (age + 0.5) * L.DAY), own[id]
+				if not (item and item.t and item.t >= t) and L.Observe(own, { id = id, p = price, q = 0, t = t, o = "", loc = true }, now) then
+					own[id].u = nil -- (it is no look of mine: no stock to name)
+					taken = taken + 1
+					M:Resolve(id)
+				end
+			end
 		end
-		C_Timer.After(0, Slice)
+		C_Timer.After(0, Step)
 	end
-	Slice = function()
-		-- (Auctionator may add to its table between two slices, which next() does not forgive; the next
-		-- update from Auctionator starts the import again)
-		local ok, err = pcall(Step)
-		if not ok then
-			importing = false
-			DT:Debug("market", "Auctionator import stopped: %s", tostring(err))
-		end
-	end
-	Slice()
+	Step()
 end
 
 ---------------------------------------------------------------------------
@@ -458,9 +456,12 @@ function M:Enable(mod)
 		M:Touch()
 	end)
 	DT:On("GET_ITEM_INFO_RECEIVED", function(id, ok)
-		if not queued[id] then return end
+		if not tries[id] then return end
 		queued[id] = nil
-		if ok and Info(id) then M:Touch() end
+		if ok and Info(id) then
+			tries[id] = nil
+			M:Touch()
+		end
 	end)
 
 	local api = Auctionator and Auctionator.API and Auctionator.API.v1
