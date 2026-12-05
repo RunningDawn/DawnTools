@@ -889,7 +889,7 @@ end
 A.env.GameTooltip.lines = {}
 A.tooltipHook(A.env.GameTooltip, { id = 100 })
 local line = auctionLine(A.env.GameTooltip)
-check(line and line:find("DT:|r Auction (just now) 45c", 1, true), "tooltip line: " .. tostring(line))
+check(line and line:find("DT:|r Auction " .. "%a[%a%-]+" .. " %(just now%) 45c"), "tooltip line, naming the house: " .. tostring(line))
 check(tostring(A.env.GameTooltip.lines[#A.env.GameTooltip.lines]):find("DT:|r Auction (7d median) 45c", 1, true), "the median on a line of its own, the prices under each other")
 A.env.GameTooltip.lines = {}
 A.tooltipHook(A.env.GameTooltip, { id = 999 })
@@ -904,12 +904,12 @@ do -- Shift over a stack: the price of all of it
 	tip.lines, tip.GetOwner = {}, function() return { count = 20 } end
 	A.env.IsShiftKeyDown = function() return true end
 	A.tooltipHook(tip, { id = 100 })
-	check(tostring(auctionLine(tip)):find("DT:|r Auction (just now) 9s 0c x20", 1, true), "Shift over a stack of 20: twenty times the price: " .. tostring(auctionLine(tip)))
+	check(tostring(auctionLine(tip)):find("%(just now%) 9s 0c x20"), "Shift over a stack of 20: twenty times the price: " .. tostring(auctionLine(tip)))
 	check(tostring(tip.lines[1]):find("Vendor (sell)", 1, true), "what a vendor pays comes first: " .. tostring(tip.lines[1]))
 	A.env.IsShiftKeyDown = nil
 	tip.lines = {}
 	A.tooltipHook(tip, { id = 100 })
-	check(tostring(auctionLine(tip)):find("DT:|r Auction (just now) 45c", 1, true), "without Shift: the price of one")
+	check(tostring(auctionLine(tip)):find("%(just now%) 45c"), "without Shift: the price of one")
 	tip.lines, tip.GetOwner = lines, owner
 end
 end
@@ -2753,7 +2753,22 @@ end)()
 	P1.env.C_Item.GetItemInfo = function(id) if id == 6452 then return "x", "[x]", 3, 60, 1, "", "", 1, "", 1, 50, 2, 0 end return wasInfo(id) end
 	eq(Craft.Disenchant(6452).mats[1][1], 14344, "a rare weapon of item level 60: a large brilliant shard")
 	P1.env.C_Item.GetItemInfo = function(id) if id == 6452 then return "x", "[x]", 4, 63, 1, "", "", 1, "", 1, 50, 4, 0 end return wasInfo(id) end
-	eq(Craft.Disenchant(6452).mats[1][2], 1.5, "an epic of 63: a nexus crystal or two")
+	check(math.abs(Craft.Disenchant(6452).mats[1][2] - 1.67) < 0.001 and #Craft.Disenchant(6452).mats == 1, "an epic of 63: a nexus crystal or two, one material")
+	;(function() -- on its tooltip: a heading, a line for each row of the table, the average worth
+		local tip = { lines = {}, AddLine = function(self, l) self.lines[#self.lines + 1] = l end, AddDoubleLine = function(self, l, r) self.lines[#self.lines + 1] = l .. " " .. r end }
+		P1.env.DawnMarket.API.GetLatest = function(id) return id == 20725 and 10000 or wasLatest(id) end
+		P1.DT.DisenchantTip(tip, 6452)
+		check(tip.lines[1]:find("DT:|r Disenchant results:", 1, true) and #tip.lines == 4, "the heading, two lines, the average: " .. table.concat(tip.lines, " / "))
+		check(tip.lines[2]:find("33%% %(1 x ") and tip.lines[3]:find("67%% %(2 x ") and tip.lines[4]:find("Ø", 1, true), "chance, how many, the price of one")
+		P1.env.DawnMarket.API.GetLatest = function() return nil end
+		P1.env.C_Item.GetItemInfo = function(id) if id == 6452 then return "x", "[x]", 2, 12, 1, "", "", 1, "", 1, 50, 4, 0 end return wasInfo(id) end
+		tip.lines = {}
+		P1.DT.DisenchantTip(tip, 6452)
+		check(#tip.lines == 3 and tip.lines[2]:find("80%% %(1%-2x%)"), "no price known: without one, and no average: " .. table.concat(tip.lines, " / "))
+		tip.lines = {}
+		P1.DT.DisenchantTip(tip, 7934)
+		eq(#tip.lines, 0, "nothing on what is not disenchanted")
+	end)()
 	P1.env.DawnMarket.API.GetLatest = wasLatest
 	P1.env.C_Item.GetItemInfo = wasInfo
 	-- the Campsite: what every profession makes for the camp, together, each with its profession
@@ -4634,9 +4649,11 @@ do
 	there.target = true
 	A.fire("PLAYER_TARGET_CHANGED")
 	eq(target.shown, true, "a target: its number shows"); eq(focus.shown, false, "the focus has none of its own yet"); eq(Range.driver.shown, true, "and the readout runs")
+	target.SetSize = function(self, w) self.w = w end
 	Range.driver.scripts.OnUpdate(Range.driver, 0.2)
 	eq(target.last, "|cff0edfd2≤10|r", "the band, in its colour")
 	eq(target.sign.text, "|cff0edfd2≤|r", "the sign is a text of its own (the game's font has none)"); eq(target.text.text, "|cff0edfd210|r", "before the number, in the same colour")
+	check(target.w and target.w < 60 and target.w >= 30, "the readout is as wide as its number, not a fixed box: " .. tostring(target.w))
 	local asked = A.rangeAsked
 	A.ranges.target = { 25, 30 }
 	Range.driver.scripts.OnUpdate(Range.driver, 0.05)

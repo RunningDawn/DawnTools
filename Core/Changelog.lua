@@ -6,6 +6,14 @@
 local _, DT = ...
 
 DT.CHANGELOG = {
+	{ "0.63.0", "2026-12-05", {
+		"Tooltips: an armour piece or weapon says what disenchanting it gives (DT: Disenchant results): each material with its picture, its chance, how many, the auction price of one, and what it is all worth on average. A tick in Settings > Tooltips. Layout and numbers from DisenchantBuddy by BreakBB.",
+		"Craft: Profit (DE) goes by the same numbers.",
+	} },
+	{ "0.62.3", "2026-12-05", {
+		"Tooltips: the auction price says which house it is of (\"Auction X-Faction\", \"Auction Horde\"): the one the Market tab shows, or the one you stand at.",
+		"Range: a readout is only as wide as its number now, so its tooltip no longer comes up from the empty space beside it.",
+	} },
 	{ "0.62.2", "2026-12-05", {
 		"Trinket: nothing is swapped while you cast, so getting off the mount straight into mining or picking a herb no longer throws the game's error over and over: your trinket goes back when the cast ends. A new setup puts it back at once (no wait). Each rule says whether its trinket is with you.",
 		"BiS: changing a trinket (as the Trinket tool does at every mounting) no longer has every set worked out anew: the stutter when getting on and off a mount.",

@@ -63,9 +63,11 @@ Licence:  QuestieDB's LICENSE.md: content imported from Questie is under Questie
 
 Disenchanting (Modules/Craft.lua, the list DE)
 ----------------------------------------------
-What:     what disenchanting gives by quality and item level (material numbers, average amounts), worked out
-          from the tables disenchant_loot_template and item_template (which item uses which table).
-From:     CMaNGOS classic-db, https://github.com/cmangos/classic-db. Licence: GPL-3.0, as below.
+What:     what disenchanting gives by quality and item level (material numbers, chances, amounts), and the
+          layout of the tooltip's lines (DT.DisenchantTip, written anew after its AddDisenchantInfo.lua and
+          GetTooltipLineData.lua).
+From:     DisenchantBuddy by BreakBB, https://github.com/BreakBB/DisenchantBuddy (its DisenchantResults, the
+          rows for Classic and Forever). Licence: GPL-3.0.
 
 Fishing waters (Modules/Fish.lua, the list WATERS)
 --------------------------------------------------

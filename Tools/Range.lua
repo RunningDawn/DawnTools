@@ -236,6 +236,10 @@ local function Draw(u)
 		local color, body = text:match("^(|c%x%x%x%x%x%x%x%x)" .. LE .. "(.*)$")
 		u.f.sign:SetText(color and (color .. LE .. "|r") or "")
 		u.f.text:SetText(color and (color .. body) or text)
+		-- the frame is as wide as what it says, no wider: the mouse over the empty space beside a number is not over it
+		local sign = color and u.f.sign:GetStringWidth() or 0
+		u.f.text:SetPoint("CENTER", sign / 2, 0)
+		u.f:SetSize(math.max(30, (u.f.text:GetStringWidth() or 0) + sign + 8), R.db.size + 6)
 	end
 end
 

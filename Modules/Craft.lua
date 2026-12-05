@@ -113,46 +113,73 @@ function Craft.ByItem(item)
 	return byItem[item]
 end
 
--- Disenchanting: what one armour piece or weapon gives on average, by its quality and item level.
--- [table] = { material, how many of it an item gives on average, ... }. Tables 1-11: uncommon armour, in steps of
--- five item levels (to 15, 16-20, ... 61-65); 21-31: uncommon weapons, likewise; 41-50: rare; 61-65: epic.
--- From CMaNGOS classic-db (GPL-3.0): disenchant_loot_template, and which table an item of item_template uses.
--- ponytail: the old world's rules. Forever may disenchant otherwise: nobody has compared yet.
+-- Disenchanting: what one armour piece or weapon gives, by its quality and item level.
+-- [table] = { material, chance in a hundred, at least, at most, ... }. Tables 1-11: uncommon armour, in steps of
+-- five item levels (to 15, 16-20, ... 61-65); 21-31: uncommon weapons, likewise; 41-48: rare; 61-65: epic.
+-- From DisenchantBuddy by BreakBB (GPL-3.0), its DisenchantResults for Classic and Forever; the tooltip's
+-- layout (DT.DisenchantTip) is its too.
+-- ponytail: nothing of Forever's own above item level 65 (uncommon) is known: the last step stands for it.
 local DE = {
-	[1] = { 10940, 1.2, 10938, 0.3 }, [2] = { 10940, 1.875, 10939, 0.3, 10978, 0.05 }, [3] = { 10940, 3.75, 10998, 0.225, 10978, 0.1 },
-	[4] = { 11083, 1.125, 11082, 0.3, 11084, 0.05 }, [5] = { 11083, 2.625, 11134, 0.3, 11138, 0.05 }, [6] = { 11137, 1.125, 11135, 0.3, 11139, 0.05 },
-	[7] = { 11137, 2.625, 11174, 0.3, 11177, 0.05 }, [8] = { 11176, 1.125, 11175, 0.3, 11178, 0.05 }, [9] = { 11176, 2.625, 16202, 0.3, 14343, 0.05 },
-	[10] = { 16204, 1.125, 16203, 0.3, 14344, 0.05 }, [11] = { 16204, 2.625, 16203, 0.4, 14344, 0.05 },
-	[21] = { 10938, 1.2, 10940, 0.3 }, [22] = { 10939, 1.125, 10940, 0.5, 10978, 0.05 }, [23] = { 10998, 1.125, 10940, 0.75, 10978, 0.1 },
-	[24] = { 11082, 1.125, 11083, 0.3, 11084, 0.05 }, [25] = { 11134, 1.125, 11083, 0.7, 11138, 0.05 }, [26] = { 11135, 1.125, 11137, 0.3, 11139, 0.05 },
-	[27] = { 11174, 1.125, 11137, 0.7, 11177, 0.05 }, [28] = { 11175, 1.125, 11176, 0.3, 11178, 0.05 }, [29] = { 16202, 1.125, 11176, 0.77, 14343, 0.03 },
-	[30] = { 16203, 1.125, 16204, 0.33, 14344, 0.03 }, [31] = { 16203, 1.5, 16204, 0.77, 14344, 0.03 },
-	[41] = { 10978, 1 }, [42] = { 11084, 1 }, [43] = { 11138, 1 }, [44] = { 11139, 1 }, [45] = { 11177, 1 }, [46] = { 11178, 1 }, [47] = { 14343, 1 },
-	[48] = { 14344, 1 }, [49] = { 14344, 0.995, 20725, 0.005 }, [50] = { 20725, 0.005 },
-	[61] = { 11177, 3 }, [62] = { 11178, 3 }, [63] = { 14343, 3 }, [64] = { 20725, 1 }, [65] = { 20725, 1.5 },
+	[1] = { 10940, 80, 1, 2, 10938, 20, 1, 2 }, [2] = { 10940, 75, 2, 3, 10939, 20, 1, 2, 10978, 5, 1, 1 }, [3] = { 10940, 75, 4, 6, 10998, 15, 1, 2, 10978, 10, 1, 1 },
+	[4] = { 11083, 75, 1, 2, 11082, 20, 1, 2, 11084, 5, 1, 1 }, [5] = { 11083, 75, 2, 5, 11134, 20, 1, 2, 11138, 5, 1, 1 }, [6] = { 11137, 75, 1, 2, 11135, 20, 1, 2, 11139, 5, 1, 1 },
+	[7] = { 11137, 75, 2, 5, 11174, 20, 1, 2, 11177, 5, 1, 1 }, [8] = { 11176, 75, 1, 2, 11175, 20, 1, 2, 11178, 5, 1, 1 }, [9] = { 11176, 75, 2, 6, 16202, 20, 1, 2, 14343, 5, 1, 1 },
+	[10] = { 16204, 75, 1, 2, 16203, 20, 1, 2, 14344, 5, 1, 1 }, [11] = { 16204, 75, 2, 5, 16203, 20, 2, 3, 14344, 5, 1, 1 },
+	[21] = { 10938, 80, 1, 2, 10940, 20, 1, 2 }, [22] = { 10939, 75, 1, 2, 10940, 20, 2, 3, 10978, 5, 1, 1 }, [23] = { 10939, 75, 1, 2, 10940, 15, 4, 6, 10978, 10, 1, 1 },
+	[24] = { 10939, 75, 1, 2, 11083, 20, 1, 2, 11084, 5, 1, 1 }, [25] = { 11134, 75, 1, 2, 11083, 20, 2, 5, 11138, 5, 1, 1 }, [26] = { 11135, 75, 1, 2, 11137, 20, 1, 2, 11139, 5, 1, 1 },
+	[27] = { 11174, 75, 1, 2, 11137, 20, 2, 5, 11177, 5, 1, 1 }, [28] = { 11175, 75, 1, 2, 11176, 20, 1, 2, 11178, 5, 1, 1 }, [29] = { 16202, 75, 1, 2, 11176, 20, 2, 5, 14343, 5, 1, 1 },
+	[30] = { 16203, 75, 1, 2, 16204, 20, 1, 2, 14344, 5, 1, 1 }, [31] = { 16203, 75, 2, 3, 16204, 20, 2, 5, 14344, 5, 1, 1 },
+	[41] = { 10978, 100, 1, 1 }, [42] = { 11084, 100, 1, 1 }, [43] = { 11138, 100, 1, 1 }, [44] = { 11139, 100, 1, 1 }, [45] = { 11177, 100, 1, 1 }, [46] = { 11178, 100, 1, 1 },
+	[47] = { 14343, 100, 1, 1 }, [48] = { 14344, 99.5, 1, 1, 20725, 0.5, 1, 1 },
+	[61] = { 11177, 100, 2, 4 }, [62] = { 11178, 100, 2, 4 }, [63] = { 14343, 100, 2, 4 }, [64] = { 20725, 100, 1, 1 }, [65] = { 20725, 33, 1, 1, 20725, 67, 2, 2 },
 }
 local function Step(ilvl, from, most) -- (which step of five item levels, the first ending at from + 5)
 	return math.max(1, math.min(most, math.ceil((ilvl - from) / 5)))
 end
--- What disenchanting one of an item gives: { mats = { { item, how many, auction price each or nil } }, worth = their
--- sum at auction (nil while a price is missing) }; nil for what cannot be disenchanted (not armour or a weapon,
--- or below uncommon) and for an item the game has not loaded.
-function Craft.Disenchant(item)
+-- An item's table of DE; nil for what cannot be disenchanted (not armour or a weapon, below uncommon, legendary)
+-- and for an item the game has not loaded.
+function Craft.DisenchantRows(item)
 	if not (item and C_Item and C_Item.GetItemInfo) then return nil end
 	local _, _, quality, ilvl, _, _, _, _, _, _, _, class = C_Item.GetItemInfo(item)
 	if not (quality and ilvl and (class == 2 or class == 4)) then return nil end
 	local t = quality == 2 and (class == 2 and 20 or 0) + Step(ilvl, 10, 11)
-		or quality == 3 and (ilvl <= 55 and 40 + Step(ilvl, 20, 7) or ilvl <= 65 and 48 or ilvl <= 70 and 49 or 50)
+		or quality == 3 and (ilvl <= 55 and 40 + Step(ilvl, 20, 7) or 48)
 		or quality == 4 and 60 + Step(ilvl, 40, 5) or nil
-	local list = t and DE[t]
+	return t and DE[t]
+end
+-- What disenchanting one of an item gives on average: { mats = { { item, how many, auction price each or nil } },
+-- worth = their sum at auction (nil while a price is missing) }; nil as above.
+function Craft.Disenchant(item)
+	local list = Craft.DisenchantRows(item)
 	if not list then return nil end
-	local de = { mats = {}, worth = 0 }
-	for i = 1, #list, 2 do
-		local each = Auction(list[i])
-		de.mats[#de.mats + 1] = { list[i], list[i + 1], each }
-		de.worth = de.worth and each and de.worth + each * list[i + 1] or nil
+	local de, at = { mats = {}, worth = 0 }, {}
+	for i = 1, #list, 4 do
+		local id, n, each = list[i], list[i + 1] / 100 * (list[i + 2] + list[i + 3]) / 2, Auction(list[i])
+		if at[id] then at[id][2] = at[id][2] + n -- (an epic's one crystal or two: two lines of the table, one material)
+		else at[id] = { id, n, each }; de.mats[#de.mats + 1] = at[id] end
+		de.worth = de.worth and each and de.worth + each * n or nil
 	end
 	return de
+end
+-- On an item's tooltip: what disenchanting it gives, a line each: the material with its picture, in its quality's
+-- colour; its chance, how many, and the auction price of one. Under them what all of it is worth on average.
+function DT.DisenchantTip(tip, item)
+	local list = Craft.DisenchantRows(item)
+	if not list then return end
+	local Coin = C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString or GetCoinTextureString
+	local function Money(copper) return "|cffffffff" .. (Coin and Coin(math.floor(copper + 0.5), 12) or DT.Money(math.floor(copper + 0.5))) .. "|r" end
+	tip:AddLine(DT.TIP .. "Disenchant results:", 0.78, 0.68, 0.37)
+	local worth = 0
+	for i = 1, #list, 4 do
+		local id, pct, min, max = list[i], list[i + 1], list[i + 2], list[i + 3]
+		local name, _, quality = C_Item.GetItemInfo(id)
+		local icon = C_Item.GetItemIconByID and C_Item.GetItemIconByID(id)
+		local color = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality or 1]
+		local each = Auction(id)
+		if each then worth = worth + each * pct / 100 * (min + max) / 2 end
+		tip:AddDoubleLine("  " .. (icon and ("|T" .. icon .. ":0|t ") or "") .. (color and color.hex or "|cffffffff") .. (name or ("item " .. id)) .. "|r",
+			("%s%% (%s%s)"):format(pct, min == max and min or (min .. "-" .. max), each and (" x " .. Money(each)) or "x"))
+	end
+	if worth > 0 then tip:AddDoubleLine(" ", "Ø " .. Money(worth)) end
 end
 
 -- What one making of a recipe costs and earns at today's prices:
@@ -289,7 +316,7 @@ function Craft.ProfitTip(tip, p)
 		tip:AddDoubleLine("Sold to a vendor instead", p.vendorSells and DT.Money(p.vendorSells) or (GREY .. "a vendor pays nothing for it|r"), 0.75, 0.75, 0.75, 1, 1, 1)
 		tip:AddDoubleLine("Profit at a vendor", Craft.ProfitText(p, true), 0.75, 0.75, 0.75, 1, 1, 1)
 		if p.de then
-			tip:AddLine("Disenchanted instead (on average, old-world rates):", 1, 0.82, 0)
+			tip:AddLine("Disenchanted instead (on average):", 1, 0.82, 0)
 			for _, m in ipairs(p.de.mats) do
 				tip:AddDoubleLine(("  %gx %s"):format(math.floor(m[2] * p.yield * 100 + 0.5) / 100, ItemName(m[1])),
 					m[3] and DT.Money(math.floor(m[3] * m[2] * p.yield + 0.5)) or (RED .. "no auction price known|r"), 1, 1, 1, 1, 1, 1)
@@ -444,7 +471,7 @@ end
 local WHERE_TIP = "Where the recipe is had."
 local SKILL_TIP = "The four numbers: learned at, yellow, green, grey."
 Craft.HEADTIPS = { ["Profit (AH)"] = "Made and sold on the auction house, less its 5% cut.", ["Profit (vendor)"] = "Made and sold to a vendor.",
-	["Profit (DE)"] = "Disenchanted instead: old-world rates.", Where = WHERE_TIP, Zone = WHERE_TIP, Lvl = WHERE_TIP, Mob = WHERE_TIP,
+	["Profit (DE)"] = "Disenchanted instead, on average.", Where = WHERE_TIP, Zone = WHERE_TIP, Lvl = WHERE_TIP, Mob = WHERE_TIP,
 	Skill = SKILL_TIP, ["Cooking skill"] = SKILL_TIP }
 function Craft.HeadTip(h, name)
 	local tip = Craft.HEADTIPS[name]

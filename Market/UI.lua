@@ -1085,7 +1085,7 @@ end
 
 local function OnTooltipItem(tip, data)
 	local set = M.db.settings
-	if (tip ~= GameTooltip and tip ~= ItemRefTooltip) or not (set.tooltip or set.vendorTip or set.craftTip) then return end
+	if (tip ~= GameTooltip and tip ~= ItemRefTooltip) or not (set.tooltip or set.vendorTip or set.craftTip or set.deTip) then return end
 	local id = data and data.id
 	if not id and tip.GetItem then
 		local _, link = tip:GetItem()
@@ -1113,8 +1113,10 @@ local function OnTooltipItem(tip, data)
 	if sold then Buy(sold.v .. ", " .. sold.z, DT.Money(sold.p * n) .. (n > 1 and (" x" .. n) or "") .. (sold.l and " (limited)" or "")) end
 	local price, ago, median = nil, nil, nil
 	if set.tooltip and id then price, ago, median = V.TooltipText(id, n) end
-	if price then Line(("Auction (%s)"):format(ago), price) end
+	-- (which house's price: the one the Market tab shows, or the one stood at)
+	if price then Line(("Auction %s (%s)"):format(M.HOUSE_NAMES[M.at or M.view] or "", ago):gsub("  ", " "), price) end
 	if median then Line("Auction (7d median)", median) end
+	if set.deTip and id and DT.DisenchantTip then DT.DisenchantTip(tip, id) end
 	if set.craftTip and id then
 		local band, profession = DT.CraftBand(id)
 		if band then Line(profession, band) end
@@ -1151,7 +1153,7 @@ DT:RegisterModule("market", {
 		-- (whether anything is shared at all is the one switch of the core: DT:Shares)
 		name = true,
 		auctionator = true,
-		tooltip = true, vendorTip = true, craftTip = true,
+		tooltip = true, vendorTip = true, craftTip = true, deTip = true,
 	},
 	settings = {
 		{ key = "name", label = "Show my name as the observer" },
@@ -1159,6 +1161,7 @@ DT:RegisterModule("market", {
 		{ key = "tooltip", label = "Market: the auction price (DT: Auction)", tooltip = true },
 		{ key = "vendorTip", label = "Vendor: what one pays for it, and what one sells it for (DT: Vendor)", tooltip = true },
 		{ key = "craftTip", label = "Professions: the recipes it goes into (Shift: their names), and the skill it is made at", tooltip = true },
+		{ key = "deTip", label = "Disenchanting: what an armour piece or weapon gives, with chances and prices", tooltip = true },
 	},
 	slash = "/dtmarket",
 	tab = {
