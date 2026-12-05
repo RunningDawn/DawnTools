@@ -5032,8 +5032,7 @@ do
 		end
 		local function mount(on) mounted = on; A.fire("PLAYER_MOUNT_DISPLAY_CHANGED"); step(1.1) end
 		A.DT.Tools.Open("carrot")
-		eq(Car.db.settings.delay, 15, "my own trinket goes back a quarter of a minute after dismounting, to begin with")
-		Car.db.settings.delay = 0 -- (at once, for what follows)
+		Car.db.settings.delay = 0 -- (at once: what a new setup has)
 		eq(Car.db.settings.on, false, "off to begin with"); eq(Car.db.settings.slot, 14, "the bottom trinket is the one to make room")
 		mount(true)
 		eq(worn[14], 502, "switched off: mounting changes nothing")
@@ -5048,6 +5047,17 @@ do
 		eq(asked, n, "told again while mounted: nothing more is asked of the game")
 		mount(false)
 		eq(worn[14], 502, "dismounted: my trinket is back"); eq(Car.db.back, nil, "and nothing is owed")
+		do -- off the mount straight into mining: nothing is asked of the game while the cast runs
+			mount(true)
+			local was = asked
+			e.UnitCastingInfo = function() return "Mining" end
+			mount(false); step(6)
+			eq(asked, was, "casting: no swap tried, no error to spam"); eq(worn[14], Car.ITEM, "the carrot still on")
+			e.UnitCastingInfo = nil
+			A.fire("UNIT_SPELLCAST_STOP", "player"); step(1.5)
+			eq(worn[14], 502, "the cast over: my trinket is back"); eq(asked, was + 1, "asked once")
+			check(Car.boxes.on.label.text:find("(found)", 1, true) and Car.boxes.rule_13209.label.text:find("(not with you)", 1, true), "each rule says whether its trinket is with me")
+		end
 		-- with a wait: off the mount for a herb and on again changes nothing
 		Car.db.settings.delay = 15
 		mount(true)

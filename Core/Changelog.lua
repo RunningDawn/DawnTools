@@ -6,6 +6,11 @@
 local _, DT = ...
 
 DT.CHANGELOG = {
+	{ "0.62.2", "2026-12-05", {
+		"Trinket: nothing is swapped while you cast, so getting off the mount straight into mining or picking a herb no longer throws the game's error over and over: your trinket goes back when the cast ends. A new setup puts it back at once (no wait). Each rule says whether its trinket is with you.",
+		"BiS: changing a trinket (as the Trinket tool does at every mounting) no longer has every set worked out anew: the stutter when getting on and off a mount.",
+		"Stats settings: the Mitigation tick's words no longer run into the Spells tick.",
+	} },
 	{ "0.62.1", "2026-12-04", {
 		"BiS and the Stats tool: enchants on the gear you wear count now. Their defense, hit and the like are added where the game does not say your total itself, and BiS > Check has a line \"Enchants on it\" with all that was read of them.",
 		"BiS > Simulate: the enchants on what you wear are no longer counted on top of the ones chosen for the locked set (its defense read too high by what yours give).",

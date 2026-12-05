@@ -550,7 +550,7 @@ local function Build(panel)
 	Tick("melee", "Attack: hit, attack power, crit")
 	Tick("ranged", "Ranged attack: attack power, crit")
 	-- (the last two beside the first three: the page is not tall)
-	local x, low = 330, y
+	local x, low = 380, y
 	y = top
 	local function Beside(key, text)
 		Tick(key, text)

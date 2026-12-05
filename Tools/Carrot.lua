@@ -5,8 +5,10 @@
 -- which of the two trinket slots is given up. Local only: nothing is sent.
 -- The game lets no trinket be changed in combat: knocked off the mount by a hit, the carrot stays on until the
 -- fight is over, and is swapped back then. Dismounting to pick a herb and mounting again must not swap twice: the old
--- trinket waits db.settings.delay seconds (15; 0 = at once) and the wait is cancelled by mounting again. It goes back
--- at once when a fight is near: a hostile target, an instance, the end of a fight.
+-- trinket may wait db.settings.delay seconds (0 = at once, as it is to begin with) and the wait is cancelled by mounting
+-- again. It goes back at once when a fight is near: a hostile target, an instance, the end of a fight.
+-- Nothing is tried while a spell is being cast (mining, picking a herb: the game refuses the swap with an error each
+-- time): it waits for the cast's end.
 -- ponytail: one trinket per rule, in the slot picked. Mithril Spurs (boots) and the riding enchant on gloves are the same
 -- swap in other slots: give a rule a slot when somebody has them. An empty slot gets the trinket and keeps it (there is
 -- nothing to put back). A trinket with a "use" starts its 30 seconds of cooldown when put back: the game's rule.
@@ -57,6 +59,15 @@ C.RULES = {
 	{ key = "rule_13209", item = 13209, when = InArgentDawnLands, label = AD_LABEL, title = "Seal of the Dawn" },
 	{ key = "rule_19812", item = 19812, when = InArgentDawnLands, label = AD_LABEL, title = "Rune of the Dawn" },
 }
+
+-- a spell being cast or channelled: the game changes no gear meanwhile
+local function Casting()
+	local ok, name = pcall(function()
+		return UnitCastingInfo and UnitCastingInfo("player") or UnitChannelInfo and UnitChannelInfo("player")
+			or CastingInfo and CastingInfo() or ChannelInfo and ChannelInfo()
+	end)
+	return ok and name ~= nil
+end
 
 -- the rule that applies now, or nil
 local function Wanted()
@@ -113,7 +124,7 @@ end
 -- Called whenever mounting, zone, combat or what I wear may have changed. db.back = { item, slot, with = what was put on }:
 -- the trinket the swap replaced and where (saved: a /reload on the mount does not lose it).
 function C.Check(again)
-	if busy or not C.db or (InCombatLockdown and InCombatLockdown()) then return end
+	if busy or not C.db or (InCombatLockdown and InCombatLockdown()) or Casting() then return end
 	local s, back = C.db.settings, C.db.back
 	-- (what each slot held last that was no rule's trinket: what goes back where the note of it was lost)
 	local last = C.db.last or {}
@@ -206,7 +217,11 @@ function C.Refresh()
 	-- (the page not looked at: nothing to draw; it is drawn when shown. This is asked at every change of my auras.)
 	if not boxes.on or (boxes.on.IsVisible and not boxes.on:IsVisible()) then return end
 	local s, back = C.db.settings, C.db.back
-	for _, rule in ipairs(C.RULES) do boxes[rule.key]:SetChecked(s[rule.key] and true or false) end
+	for _, rule in ipairs(C.RULES) do
+		local box = boxes[rule.key]
+		box:SetChecked(s[rule.key] and true or false)
+		box.label:SetText(box.text .. (C.Have(rule.item) and "  |cff40ff40(found)|r" or "  |cff888888(not with you)|r"))
+	end
 	for _, slot in ipairs(C.SLOTS) do
 		local id = slot[1]
 		boxes[id]:SetChecked((s.slot == 13 and 13 or 14) == id)
@@ -216,11 +231,11 @@ function C.Refresh()
 	end
 	local delay = tonumber(s.delay) or 15
 	delayText:SetText(delay > 0 and (delay .. " s") or "at once")
-	status:SetText(not C.Have() and "|cffff6060You have no Carrot on a Stick.|r It is the reward of the quest \"Gahz'rilla\" in Zul'Farrak."
+	status:SetText(s.on and not C.Have() and "|cffff6060You have no Carrot on a Stick.|r It is the reward of the quest \"Gahz'rilla\" in Zul'Farrak."
 		or back and ("|cff40ff40Trinket on.|r " .. NameOf(back[1]) .. " comes back "
 			.. (delay > 0 and (delay .. " seconds after the rule stops applying") or "when the rule stops applying")
 			.. " (at once if a fight is near, after the fight if you are in one).")
-		or "|cff40ff40Carrot found.|r")
+		or "")
 end
 
 function C.Set(key, value)
@@ -254,6 +269,7 @@ local function Build(panel)
 		box.label = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 		box.label:SetPoint("LEFT", box, "RIGHT", 2, 0)
 		box.label:SetText(text)
+		box.text = text
 		box:SetScript("OnClick", click)
 		boxes[key] = box
 		y = y - 24
@@ -276,7 +292,7 @@ local function Build(panel)
 	y = y - 6
 	local label = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	label:SetPoint("TOPLEFT", 8, y - 4)
-	label:SetText("Put my trinket back after")
+	label:SetText("Put my trinket back")
 	local function Step(text, x, by)
 		local b = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 		b:SetSize(22, 20)
@@ -293,10 +309,10 @@ local function Build(panel)
 	C.more = Step("+", 234, 5)
 	local after = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	after:SetPoint("LEFT", C.more, "RIGHT", 6, 0)
-	after:SetText("after the mount, or the lands, are left (0 = at once)")
+	after:SetText("after the mount, or the lands, are left")
 	y = y - 30
 	status = Line("GameFontHighlightSmall", "", 30)
-	Line("GameFontDisableSmall", "Mounting again within that time cancels the swap back. It happens at once when you target an enemy you can attack, "
+	Line("GameFontDisableSmall", "Nothing is swapped while you cast (mining, picking a herb): it waits for the cast to end. With a wait set, mounting again within it cancels the swap back, which still happens at once when you target an enemy you can attack, "
 		.. "enter an instance, or when a fight ends. The game changes no trinket in combat: knocked off your mount by a hit, you keep the trinket until the fight is over. "
 		.. "A trinket with a \"use\" has 30 seconds of cooldown after it is put back on. Nothing is said in chat unless a trinket will not go on. "
 		.. "One rule at a time: a rule's trinket is not swapped for another rule's.", 56)
@@ -306,7 +322,7 @@ DT:RegisterModule("carrot", {
 	kind = "tool", -- (Settings > Tabs & Modules lists it under Tools)
 	title = "Trinket",
 	version = 1,
-	defaults = { on = false, slot = 14, delay = 15, rule_12846 = false, rule_13209 = false, rule_19812 = false },
+	defaults = { on = false, slot = 14, delay = 0, rule_12846 = false, rule_13209 = false, rule_19812 = false },
 	onEnable = function(mod)
 		C.db = mod.db
 		-- (what is owed and what was worn are a character's own, though the tool's table is the account's: each
@@ -342,6 +358,12 @@ DT:RegisterModule("carrot", {
 		-- gets told of the mount through its aura)
 		DT:On("UNIT_INVENTORY_CHANGED", function(unit) if unit == "player" then C.Check() end end)
 		DT:On("UNIT_AURA", function(unit) if unit == "player" then C.Check() end end)
+		-- (a cast held a swap up: looked at again a moment after it ends)
+		for _, event in ipairs({ "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_CHANNEL_STOP" }) do
+			DT:On(event, function(unit)
+				if unit == "player" and (C.db.back or C.try) then C_Timer.After(0.2, function() C.Check() end) end
+			end)
+		end
 		if not SLASH_DAWNTOOLS_CARROT1 then
 			SlashCmdList.DAWNTOOLS_CARROT = function() DT.Tools.Open("carrot") end
 			SLASH_DAWNTOOLS_CARROT1 = "/dtcarrot"

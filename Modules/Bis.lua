@@ -1136,7 +1136,9 @@ local function Sig(s, mine)
 		local c = p.caps[word]
 		out[#out + 1] = word .. "=" .. tostring(p.w[word]) .. (c and ("/" .. tostring(c.cap) .. "/" .. tostring(c.over) .. "/" .. tostring(c.hard) .. "/" .. tostring(c.buff)) or "")
 	end
-	for _, word in ipairs(BASED) do out[#out + 1] = ("%.2f"):format(s.base[word] or 0) end
+	-- (of the stats with a cap only: the rest of the base counts for nothing in a set, and dodge, parry, block and crit
+	-- move with every trinket changed, which had every set worked out anew at each mounting)
+	for _, word in ipairs(BASED) do out[#out + 1] = ("%.2f"):format(p.caps[word] and s.base[word] or 0) end
 	for r = 1, mine and 0 or #ROWS do out[#out + 1] = tostring(s.cur[r] or 0) .. (B.suffixed[s.cur[r] or 0] or "") end
 	for _, list in ipairs(mine and { s.own } or { s.own, s.all or {} }) do
 		out[#out + 1] = "|"
