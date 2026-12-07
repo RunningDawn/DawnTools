@@ -6,6 +6,9 @@
 local _, DT = ...
 
 DT.CHANGELOG = {
+	{ "0.63.1", "2026-12-06", {
+		"The half-second freeze whenever something moved in your bags is gone: Finds went through every item the Market holds each time. It does that only while its own tab is looked at now, once a minute at most.",
+	} },
 	{ "0.63.0", "2026-12-05", {
 		"Tooltips: an armour piece or weapon says what disenchanting it gives (DT: Disenchant results): each material with its picture, its chance, how many, the auction price of one, and what it is all worth on average. A tick in Settings > Tooltips. Layout and numbers from DisenchantBuddy by BreakBB.",
 		"Craft: Profit (DE) goes by the same numbers.",

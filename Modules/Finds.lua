@@ -140,13 +140,14 @@ local function Item(id)
 end
 
 -- what I carry and bank (Inventory's count), what a vendor shows, what the auction house showed (Market's)
-function F.Sweep()
+-- (bags = true: only what I carry and bank. The Market's thousands are a long freeze: the tab asks for them)
+function F.Sweep(bags)
 	local Inv = DT.Inventory
 	local mine = Inv and Inv.db and Inv.db.chars and Inv.db.chars[Inv.me]
 	for _, bag in ipairs({ mine and mine.bags or {}, mine and mine.bank or {} }) do
 		for id in pairs(bag) do Item(id) end
 	end
-	for id, item in pairs(DT.Market and DT.Market.items or {}) do
+	for id, item in pairs(not bags and DT.Market and DT.Market.items or {}) do
 		if type(item) == "table" and item.n then Item(id) end
 	end
 end
@@ -296,7 +297,13 @@ end
 -- the list is rebuilt (what the guild met, what the search lets through), then painted
 local function Refresh()
 	if not panel then return end
-	if not (InCombatLockdown and InCombatLockdown()) then F.Sweep() end
+	-- ponytail: the Market's items once a minute at most while the tab is looked at (each pass asks the game for
+	-- every one it has not loaded: half a second with a big Market)
+	if not (InCombatLockdown and InCombatLockdown()) then
+		local now = GetTime()
+		F.Sweep(now < (F.fullAt or 0))
+		if now >= (F.fullAt or 0) then F.fullAt = now + 60 end
+	end
 	dirty = false
 	local all = F.All(true)
 	local q = (search:GetText() or ""):lower()
@@ -373,7 +380,7 @@ local nextSweep = 0
 local function SweepSoon()
 	if (InCombatLockdown and InCombatLockdown()) or GetTime() < nextSweep then return end
 	nextSweep = GetTime() + 5
-	F.Sweep()
+	F.Sweep(true)
 end
 
 DT:RegisterModule("finds", {

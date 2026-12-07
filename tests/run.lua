@@ -7680,6 +7680,11 @@ end)()
 	X.bags = { 9300, 100 }
 	X.fire("BAG_UPDATE_DELAYED")
 	X.items()[9301] = { p = 5, q = 1, t = Now(), o = "", d = {}, n = "Auctioned Oddity" }
+	ITEMS[9302] = { "Listed Thing", 2, 1, 100, false, 4, 0 }
+	X.items()[9302] = { p = 5, q = 1, t = Now(), o = "", d = {}, n = "Listed Thing" }
+	F.Sweep(true)
+	eq(D.Row("item:9302"), nil, "a bag change does not go through all the Market holds")
+	X.items()[9302], ITEMS[9302] = nil, nil
 	F.Sweep()
 	eq(D.Row("item:9301"), nil, "an item the game has not loaded yet: not noted with a guessed quality")
 	ITEMS[9301] = { "Auctioned Oddity", 2, 1, 100, false, 4, 0 }
