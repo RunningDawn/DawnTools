@@ -166,6 +166,12 @@ function C.Check(again)
 				C.try, C.gaveUp, C.db.back = nil, t.item, nil
 				DT:Print("Trinket: the %s would not go on after 5 tries. It is left off until the rule applies again.", NameOf(t.item))
 			end
+		elseif back and back.with ~= rule.item and Worn(back[2]) == back.with and C.gaveUp ~= rule.item then
+			-- Another rule's trinket is on from before (off the mount in the Plaguelands: the carrot, where the
+			-- Seal is wanted now): this rule's takes its place. What goes back in the end stays as written down.
+			back.with = rule.item
+			C.try = { item = rule.item, slot = back[2], n = 1 }
+			Equip(rule.item, back[2])
 		elseif not back and C.gaveUp ~= rule.item then
 			-- (a trinket of a rule worn in either slot by hand is left where it is)
 			local worn = false

@@ -431,7 +431,7 @@ local LibDeflate = {
 	end,
 }
 -- ("../DawnTools_Seed/": the data files, kept out of the addon: see Core/DBSeed.lua)
-local FILES = { "Core/Logic.lua", "Core/BisLogic.lua", "Core/Core.lua", "Core/Theme.lua", "Core/Comms.lua", "Core/UI.lua", "Core/Builtins.lua", "Core/Profiles.lua", "Core/DBLogic.lua", "Core/DB.lua", "Core/DBImport.lua", "Core/DBSeed.lua", "Market/Capture.lua", "Market/Sync.lua", "Market/UI.lua", "../DawnTools_Seed/CraftSkill.lua", "../DawnTools_Seed/Dungeons.lua", "Data/BisProfiles.lua", "Data/BisExtras.lua", "Data/BisLists.lua", "Modules/Inventory.lua", "Modules/Fish.lua", "Modules/Food.lua", "Modules/Craft.lua", "Modules/Npc.lua", "Modules/Quest.lua", "Modules/Item.lua", "Modules/Zone.lua", "Modules/Dungeon.lua", "Modules/Favs.lua", "Modules/Finds.lua", "Modules/Combat.lua", "Modules/Bis.lua", "Tools/Tools.lua", "Tools/Range.lua", "Tools/Mp5.lua", "Tools/Fps.lua", "Tools/Mitigation.lua", "Tools/Tracker.lua", "Tools/Enemies.lua", "Tools/Carrot.lua", "Tools/ChatHistory.lua", "Tools/ChatSaver.lua", "Tools/Gather.lua", "Core/DBSync.lua", "Core/Changelog.lua", "Core/Home.lua" }
+local FILES = { "Core/Logic.lua", "Core/BisLogic.lua", "Core/Core.lua", "Core/Theme.lua", "Core/Comms.lua", "Core/UI.lua", "Core/Builtins.lua", "Core/Profiles.lua", "Core/DBLogic.lua", "Core/DB.lua", "Core/DBImport.lua", "Core/DBSeed.lua", "Market/Capture.lua", "Market/Sync.lua", "Market/UI.lua", "../DawnTools_Seed/CraftSkill.lua", "../DawnTools_Seed/Dungeons.lua", "Data/BisProfiles.lua", "Data/BisExtras.lua", "Data/BisLists.lua", "Modules/Inventory.lua", "Modules/Fish.lua", "Modules/Food.lua", "Modules/Craft.lua", "Modules/Npc.lua", "Modules/Quest.lua", "Modules/Item.lua", "Modules/Zone.lua", "Modules/Dungeon.lua", "Modules/Favs.lua", "Modules/Finds.lua", "Modules/Combat.lua", "Modules/Bis.lua", "Tools/Tools.lua", "Tools/Range.lua", "Tools/Mp5.lua", "Tools/Fps.lua", "Tools/Mitigation.lua", "Tools/Tracker.lua", "Tools/Enemies.lua", "Tools/Trinket.lua", "Tools/ChatHistory.lua", "Tools/ChatSaver.lua", "Tools/Gather.lua", "Core/DBSync.lua", "Core/Changelog.lua", "Core/Home.lua" }
 
 local function after(delay, fn, owner) timers[#timers + 1] = { at = now + delay, fn = fn, owner = owner } end
 local function Now() return BASE + math.floor(now) end
@@ -5074,6 +5074,23 @@ do
 			A.fire("UNIT_SPELLCAST_STOP", "player"); step(1.5)
 			eq(worn[14], 502, "the cast over: my trinket is back"); eq(asked, was + 1, "asked once")
 			check(Car.boxes.on.label.text:find("(found)", 1, true) and Car.boxes.rule_13209.label.text:find("(not with you)", 1, true), "each rule says whether its trinket is with me")
+			-- two rules: riding in the Plaguelands, then off the mount there, then out of them
+			local wasCount, wasZone = e.GetItemCount, e.GetRealZoneText
+			e.GetItemCount = function(id) return (id == Car.ITEM or id == 13209) and 1 or 0 end
+			e.GetRealZoneText = function() return "Eastern Plaguelands" end
+			Car.db.settings.rule_13209 = true
+			mount(true)
+			eq(worn[14], Car.ITEM, "riding in the Plaguelands: the carrot")
+			mount(false); step(1.1)
+			eq(worn[14], 13209, "off the mount there: the Seal takes the carrot's place"); eq(Car.db.back[1], 502, "my own trinket is still what goes back")
+			mount(true); step(1.1)
+			eq(worn[14], Car.ITEM, "on again: the carrot")
+			mount(false); step(1.1)
+			e.GetRealZoneText = function() return "Tirisfal Glades" end
+			A.fire("ZONE_CHANGED_NEW_AREA"); step(1.5)
+			eq(worn[14], 502, "out of the Plaguelands: my trinket is back"); eq(Car.db.back, nil, "nothing owed")
+			Car.db.settings.rule_13209 = false
+			e.GetItemCount, e.GetRealZoneText = wasCount, wasZone
 		end
 		-- with a wait: off the mount for a herb and on again changes nothing
 		Car.db.settings.delay = 15

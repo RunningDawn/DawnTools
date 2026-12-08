@@ -54,7 +54,7 @@ Tools\Fps.lua
 Tools\Mitigation.lua
 Tools\Tracker.lua
 Tools\Enemies.lua
-Tools\Carrot.lua
+Tools\Trinket.lua
 Tools\ChatHistory.lua
 Tools\ChatSaver.lua
 Tools\Gather.lua

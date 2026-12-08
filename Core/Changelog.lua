@@ -7,6 +7,7 @@ local _, DT = ...
 
 DT.CHANGELOG = {
 	{ "0.63.1", "2026-12-06", {
+		"Trinket: with the carrot and an Argent Dawn trinket both ticked, getting off the mount in the Plaguelands left the carrot on. The Argent Dawn trinket takes its place now, the carrot again when you mount, and your own trinket when you leave.",
 		"The half-second freeze whenever something moved in your bags is gone: Finds went through every item the Market holds each time. It does that only while its own tab is looked at now, once a minute at most.",
 	} },
 	{ "0.63.0", "2026-12-05", {
