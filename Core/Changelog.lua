@@ -6,6 +6,12 @@
 local _, DT = ...
 
 DT.CHANGELOG = {
+	{ "0.64.1", "2026-12-09", {
+		"Fall: no more errors while falling in a fight (the game hides your buffs from addons there).",
+	} },
+	{ "0.64.0", "2026-12-08", {
+		"New tool, Fall (off until ticked): when a fall has become long enough to kill you at the health you have, everything you wear that can break goes into your bags just before, so the death costs no durability. It goes back on when you land alive, or are alive again. By the old world's fall damage; how early is yours to set. Under Slow Fall, Levitate or a parachute nothing is counted: the count begins when the buff ends.",
+	} },
 	{ "0.63.1", "2026-12-06", {
 		"Trinket: with the carrot and an Argent Dawn trinket both ticked, getting off the mount in the Plaguelands left the carrot on. The Argent Dawn trinket takes its place now, the carrot again when you mount, and your own trinket when you leave.",
 		"The half-second freeze whenever something moved in your bags is gone: Finds went through every item the Market holds each time. It does that only while its own tab is looked at now, once a minute at most.",

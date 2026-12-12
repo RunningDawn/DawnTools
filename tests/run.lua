@@ -431,7 +431,7 @@ local LibDeflate = {
 	end,
 }
 -- ("../DawnTools_Seed/": the data files, kept out of the addon: see Core/DBSeed.lua)
-local FILES = { "Core/Logic.lua", "Core/BisLogic.lua", "Core/Core.lua", "Core/Theme.lua", "Core/Comms.lua", "Core/UI.lua", "Core/Builtins.lua", "Core/Profiles.lua", "Core/DBLogic.lua", "Core/DB.lua", "Core/DBImport.lua", "Core/DBSeed.lua", "Market/Capture.lua", "Market/Sync.lua", "Market/UI.lua", "../DawnTools_Seed/CraftSkill.lua", "../DawnTools_Seed/Dungeons.lua", "Data/BisProfiles.lua", "Data/BisExtras.lua", "Data/BisLists.lua", "Modules/Inventory.lua", "Modules/Fish.lua", "Modules/Food.lua", "Modules/Craft.lua", "Modules/Npc.lua", "Modules/Quest.lua", "Modules/Item.lua", "Modules/Zone.lua", "Modules/Dungeon.lua", "Modules/Favs.lua", "Modules/Finds.lua", "Modules/Combat.lua", "Modules/Bis.lua", "Tools/Tools.lua", "Tools/Range.lua", "Tools/Mp5.lua", "Tools/Fps.lua", "Tools/Mitigation.lua", "Tools/Tracker.lua", "Tools/Enemies.lua", "Tools/Trinket.lua", "Tools/ChatHistory.lua", "Tools/ChatSaver.lua", "Tools/Gather.lua", "Core/DBSync.lua", "Core/Changelog.lua", "Core/Home.lua" }
+local FILES = { "Core/Logic.lua", "Core/BisLogic.lua", "Core/Core.lua", "Core/Theme.lua", "Core/Comms.lua", "Core/UI.lua", "Core/Builtins.lua", "Core/Profiles.lua", "Core/DBLogic.lua", "Core/DB.lua", "Core/DBImport.lua", "Core/DBSeed.lua", "Market/Capture.lua", "Market/Sync.lua", "Market/UI.lua", "../DawnTools_Seed/CraftSkill.lua", "../DawnTools_Seed/Dungeons.lua", "Data/BisProfiles.lua", "Data/BisExtras.lua", "Data/BisLists.lua", "Modules/Inventory.lua", "Modules/Fish.lua", "Modules/Food.lua", "Modules/Craft.lua", "Modules/Npc.lua", "Modules/Quest.lua", "Modules/Item.lua", "Modules/Zone.lua", "Modules/Dungeon.lua", "Modules/Favs.lua", "Modules/Finds.lua", "Modules/Combat.lua", "Modules/Bis.lua", "Tools/Tools.lua", "Tools/Range.lua", "Tools/Mp5.lua", "Tools/Fps.lua", "Tools/Mitigation.lua", "Tools/Tracker.lua", "Tools/Enemies.lua", "Tools/Trinket.lua", "Tools/Fall.lua", "Tools/ChatHistory.lua", "Tools/ChatSaver.lua", "Tools/Gather.lua", "Core/DBSync.lua", "Core/Changelog.lua", "Core/Home.lua" }
 
 local function after(delay, fn, owner) timers[#timers + 1] = { at = now + delay, fn = fn, owner = owner } end
 local function Now() return BASE + math.floor(now) end
@@ -5034,6 +5034,84 @@ do
 		eq(En.frame.shown, false, "switched off: gone")
 		En.lib = lib
 		e.UnitExists, e.UnitIsPlayer, e.UnitCanAttack, e.UnitIsUnit, e.UnitName, e.UnitClass, e.UnitLevel, e.C_NamePlate, e.PlaySound = was[1], was[2], was[3], was[4], was[5], was[6], was[7], was[8], was[9]
+	end)()
+	;(function() -- Fall: what can break is off before a landing that kills, and on again after
+		local Fa, e = A.DT.Fall, A.env
+		check(Fa.Harm(10) == 0 and math.abs(Fa.Harm(69) - 1) < 0.01 and math.abs(Fa.Deadly(1) - 2.68) < 0.02, "no harm from a short fall; dead from full health at about 69 yards, 2.7 seconds")
+		check(Fa.Deadly(0.5) < Fa.Deadly(1) and Fa.Yards(10) < 60.148 * 10, "at half health sooner; never faster than a fall gets")
+		local falling, hp, dead, picked, put, equipped = false, 100, false, {}, {}, {}
+		local worn = { [1] = 701, [5] = 702, [11] = 703, [16] = 704 } -- (11: a ring, nothing to break)
+		local was = { e.IsFalling, e.UnitHealth, e.UnitHealthMax, e.GetInventoryItemID, e.GetInventoryItemDurability, e.PickupInventoryItem, e.ClearCursor, e.EquipItemByName, e.UnitIsDeadOrGhost,
+			e.C_Container.GetContainerNumFreeSlots, e.C_Container.GetContainerFreeSlots, e.C_Container.PickupContainerItem }
+		e.IsFalling, e.UnitHealth, e.UnitHealthMax = function() return falling end, function() return hp end, function() return 100 end
+		e.GetInventoryItemID = function(_, slot) return worn[slot] end
+		e.GetInventoryItemDurability = function(slot) if worn[slot] and slot ~= 11 then return 40, 50 end end
+		e.PickupInventoryItem, e.ClearCursor = function(slot) picked[#picked + 1] = slot; worn[slot] = nil end, function() end
+		e.EquipItemByName = function(item, slot) equipped[#equipped + 1] = item; worn[slot] = item end
+		e.UnitIsDeadOrGhost = function() return dead end
+		e.C_Container.GetContainerNumFreeSlots = function(bag) if bag == 0 then return 2, 0 elseif bag == 1 then return 5, 8 end return 0, 0 end
+		e.C_Container.GetContainerFreeSlots = function(bag) return bag == 0 and { 3, 4 } or { 1, 2, 3, 4, 5 } end
+		e.C_Container.PickupContainerItem = function(bag, slot) put[#put + 1] = bag .. ":" .. slot end
+		A.DT.Tools.Open("fall")
+		eq(Fa.db.settings.on, false, "off to begin with")
+		falling = true
+		Fa.Tick(100); Fa.Tick(105)
+		eq(#picked, 0, "switched off: a long fall takes nothing off")
+		falling = false; Fa.Tick(106)
+		Fa.box.checked = true
+		click(Fa.box)
+		check(Fa.status.text:find("kills after 2.7 seconds", 1, true), "the page says when a fall kills at my health: " .. tostring(Fa.status.text))
+		falling = true
+		Fa.Tick(200); Fa.Tick(201); Fa.Tick(202)
+		eq(#picked, 0, "two seconds of falling at full health: not deadly yet")
+		Fa.Tick(202.4)
+		eq(table.concat(picked, ","), "1,5", "a little before it is: what can break goes, as far as the ordinary bags have room (the ring stays, the quiver is no room)")
+		eq(table.concat(put, ","), "0:4,0:3", "each into an empty slot of its own")
+		Fa.Tick(203)
+		eq(#picked, 2, "once a fall")
+		dead, falling = true, false
+		Fa.Tick(204); step(1.5)
+		eq(#equipped, 0, "landed dead: nothing goes back on yet"); eq(#Fa.db.off, 2, "what went is kept")
+		dead = false
+		A.fire("PLAYER_UNGHOST"); step(1.5)
+		eq(table.concat(equipped, ","), "701,702", "alive again: back on"); eq(Fa.db.off, nil, "nothing owed")
+		hp, picked = 30, {}
+		falling = true
+		Fa.Tick(300); Fa.Tick(301.2); eq(#picked, 0, "not yet"); Fa.Tick(301.6)
+		check(#picked > 0, "at a third of my health a shorter fall is enough")
+		falling = false
+		Fa.Tick(302); step(1.5)
+		eq(Fa.db.off, nil, "landed alive after all: on again at once")
+		do -- a buff that slows the fall: no count while it is on, a count from nothing when it ends
+			local wasAuras, slow = e.C_UnitAuras, true
+			e.C_UnitAuras = { GetAuraDataByIndex = function(_, i) return i == 1 and { name = "Mark of the Wild" } or i == 2 and slow and { name = "Slow Fall" } or nil end }
+			hp, picked, falling = 100, {}, true
+			Fa.Tick(500); Fa.Tick(510)
+			eq(#picked, 0, "ten seconds under Slow Fall: nothing goes off")
+			slow = false
+			Fa.Tick(511); Fa.Tick(512)
+			eq(#picked, 0, "the buff gone: the fall is counted from there, not from its beginning")
+			Fa.Tick(513.5)
+			check(#picked > 0, "and off it goes when that is long enough")
+			slow = true
+			Fa.Tick(513.6); step(1.5)
+			eq(Fa.db.off, nil, "the buff cast after all: back on in the air")
+			falling = false
+			Fa.Tick(520)
+			e.C_UnitAuras = { GetAuraDataByIndex = function() error("Auras cannot be accessed when secret") end }
+			eq(Fa.Floating(), false, "buffs kept secret (a fight): no error, not floating")
+			e.C_UnitAuras = wasAuras
+		end
+		A.combat = true
+		falling, picked = true, {}
+		Fa.Tick(400); Fa.Tick(404)
+		eq(#picked, 0, "in a fight: nothing (the game changes no armour then)")
+		A.combat, falling = false, false
+		Fa.Tick(405)
+		Fa.box.checked = false
+		click(Fa.box)
+		e.IsFalling, e.UnitHealth, e.UnitHealthMax, e.GetInventoryItemID, e.GetInventoryItemDurability, e.PickupInventoryItem, e.ClearCursor, e.EquipItemByName, e.UnitIsDeadOrGhost = was[1], was[2], was[3], was[4], was[5], was[6], was[7], was[8], was[9]
+		e.C_Container.GetContainerNumFreeSlots, e.C_Container.GetContainerFreeSlots, e.C_Container.PickupContainerItem = was[10], was[11], was[12]
 	end)()
 	;(function() -- Carrot: on when I mount, my trinket back when I dismount
 		local Car, e = A.DT.Carrot, A.env

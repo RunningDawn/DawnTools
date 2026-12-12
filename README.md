@@ -29,6 +29,7 @@ One window (`/dt`, or the minimap button) with a tab per tool. Most of it works 
 | **Tools → Tracker** | A button that targets a name and pings or marks it. | No |
 | **Tools → Enemies** | A list on screen of enemy players in sight: level, class, distance, and who has you targeted. | No |
 | **Tools → Chat History** | Up and Down in the chat line bring back what you sent, as in a shell; remembered across sessions. | No |
+| **Tools → Fall** | Off until ticked. A fall long enough to kill you: what you wear that can break goes into your bags just before the landing, and back on after. | No |
 | **Tools → Trinket** | Carrot on a Stick on when you mount, your own trinket back a little after you dismount (at once before a fight). The Argent Dawn trinkets in the Plaguelands, if you tick them. | No |
 | **Tools → Gather** | 3D soft-target highlights for nearby herbs, veins, chests, barrels, fishing pools and quest objects (~15 yards); off by default. | Discovered nodes, opt-in |
 | **Settings → Built-ins** | The game's own switches that are hard to find, in one place (auto loot, cooldown numbers, action bars, error speech, raid frames, combat text…). | No |
