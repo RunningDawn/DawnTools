@@ -6,6 +6,9 @@
 local _, DT = ...
 
 DT.CHANGELOG = {
+	{ "0.65.0", "2026-12-15", {
+		"Favourites: two auction prices for each item, your faction's auction house and the cross-faction one, side by side. Click a heading to sort by it.",
+	} },
 	{ "0.64.1", "2026-12-09", {
 		"Fall: no more errors while falling in a fight (the game hides your buffs from addons there).",
 	} },

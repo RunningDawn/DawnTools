@@ -2269,6 +2269,7 @@ end)()
 	eq(Favs.Is(2589), false, "nor without Alt")
 	-- the tab
 	X.items()[872] = { p = 5000, q = 1, t = Now(), o = "", d = {} }
+	X.M:House("X")[872] = { p = 7000, q = 1, t = Now(), o = "", d = {} }
 	X.DT.UI:Show("favs")
 	local rows = {}
 	for _, w in ipairs(X.widgets) do if w.vcols and w.shown and w.data then rows[#rows + 1] = w end end
@@ -2276,7 +2277,9 @@ end)()
 	local rock
 	for _, w in ipairs(rows) do if w.data.id == 872 then rock = w end end
 	check(rock.data[5]:find("Drop|r  Rhahk'Zor, The Deadmines", 1, true), "where it comes from: the dungeon boss that drops it: " .. rock.data[5])
-	eq(rock.data[6], X.DT.Money(5000), "its auction price")
+	eq(rock.data[6], X.DT.Money(5000), "its price on my faction's auction house")
+	eq(rock.data[7], X.DT.Money(7000), "and on the cross-faction one")
+	check(X.DT.FavTab.heads[6].text.text:find(X.M.HOUSE_NAMES[X.M.faction], 1, true) and X.DT.FavTab.heads[7].text.text:find("X-Faction", 1, true), "each under its house's name")
 	check(X.DT.FavTab.Where(2679):find("Made|r  Cooking", 1, true), "one a profession makes says which: " .. X.DT.FavTab.Where(2679))
 	eq(X.DT.FavTab.Where(999999999), "", "one nothing is known of: nothing said")
 	X.DT.FavTab.heads[6].scripts.OnClick(X.DT.FavTab.heads[6])

@@ -546,9 +546,10 @@ DT:On("MERCHANT_UPDATE", function() if M.db then Merchant() end end)
 local API = {}
 DawnMarket = { API = API }
 
--- unit price in copper, quantity listed, observedAt (server time), observer; nothing when unknown
-function API.GetLatest(itemID)
-	local item = M.items[itemID]
+-- unit price in copper, quantity listed, observedAt (server time), observer; nothing when unknown.
+-- house ("H", "A", "X"): of that house, whichever is shown
+function API.GetLatest(itemID, house)
+	local item = (house and M.db and M:House(house) or M.items)[itemID]
 	if item and item.t then return item.p, item.q, item.t, item.o end
 end
 

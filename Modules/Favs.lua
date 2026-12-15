@@ -18,7 +18,7 @@ DT.FavTab = F
 local ROW_H, TOP_H = 18, 28
 -- (a column of width 0 takes what is left; those of a width below 0 sit at the right edge, that wide, side by side)
 local COLS = { { "Item", 230 }, { "Lvl", 36, true }, { "Slot", 92 }, { "Kind", 100 }, { "Where it comes from", 0 },
-	{ "Auction", -92, true }, { "Vendor", -84, true }, { "Have", -52, true } }
+	{ "Auction", -92, true }, { "X-Faction", -92, true }, { "Vendor", -84, true }, { "Have", -52, true } }
 local function RightOf(c)
 	local w = 0
 	for i = c + 1, #COLS do
@@ -62,6 +62,9 @@ local function Rebuild()
 	local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
 	local api, count = DawnMarket and DawnMarket.API, DawnInventory and DawnInventory.API and DawnInventory.API.Count
 	list, total = {}, 0
+	-- (the two auction prices: my faction's house, named in its heading, and the cross-faction one)
+	local own = DT.Market and DT.Market.faction
+	COLS[6][1] = own and DT.Market.HOUSE_NAMES[own] or "Auction"
 	local budget = 60
 	for id in pairs(DT.Favs.All()) do
 		total = total + 1
@@ -75,7 +78,8 @@ local function Rebuild()
 		local where = F.Where(id)
 		if q == "" or (shown .. " " .. where):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):lower():find(q, 1, true) then
 			local color = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality] and ITEM_QUALITY_COLORS[quality].hex or "|cffffffff"
-			local ah = api and api.GetLatest and (api.GetLatest(id)) or nil
+			local ah = api and api.GetLatest and (api.GetLatest(id, own)) or nil
+			local xah = api and api.GetLatest and (api.GetLatest(id, "X")) or nil
 			local vendor = (api and api.GetVendor and (api.GetVendor(id))) or (DT.VendorPrice and DT.VendorPrice[id]) or nil
 			local bags, bank = 0, 0
 			if count then bags, bank = count(id) end
@@ -83,8 +87,8 @@ local function Rebuild()
 			list[#list + 1] = { id = id, name = shown,
 				(icon and ("|T%s:14|t "):format(icon) or "") .. color .. shown .. "|r",
 				level and level > 1 and tostring(level) or "", slot and slot ~= "" and (_G[slot] or slot) or "", sub or kind or "", where,
-				ah and DT.Money(ah) or "|cff888888-|r", vendor and DT.Money(vendor) or "|cff888888-|r", have > 0 and tostring(have) or "|cff888888-|r",
-				sort = { shown, level or 0, slot or "", sub or kind or "", where, ah or 0, vendor or 0, have } }
+				ah and DT.Money(ah) or "|cff888888-|r", xah and DT.Money(xah) or "|cff888888-|r", vendor and DT.Money(vendor) or "|cff888888-|r", have > 0 and tostring(have) or "|cff888888-|r",
+				sort = { shown, level or 0, slot or "", sub or kind or "", where, ah or 0, xah or 0, vendor or 0, have } }
 		end
 	end
 	table.sort(list, function(a, b)
