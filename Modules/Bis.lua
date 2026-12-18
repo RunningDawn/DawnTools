@@ -747,6 +747,7 @@ local function Stale()
 	Arm()
 end
 B.Want = function() if dirty then wanted = true Arm() end end -- (a tooltip wants a state that is not stale)
+B.AfterFight = function() if dirty then Arm() end end
 B.Stale = Stale
 -- What a bag change could matter by: what I wear, and the wearable items in the bags and the bank (as Inventory last saw
 -- them) with how many; as one text, the same text where nothing that may be worn moved (junk sold, a potion drunk).
@@ -3961,9 +3962,11 @@ DT:RegisterModule("bis", {
 			if type(B.db[key]) ~= "table" then B.db[key] = {} end
 		end
 		B.db.kept = nil -- (the lists an older finder kept: the loader has no need of them)
-		for _, event in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "BANKFRAME_CLOSED", "PLAYER_LEVEL_UP", "CHARACTER_POINTS_CHANGED", "PLAYER_REGEN_ENABLED" }) do
+		for _, event in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "BANKFRAME_CLOSED", "PLAYER_LEVEL_UP", "CHARACTER_POINTS_CHANGED" }) do
 			DT:On(event, Stale)
 		end
+		-- (a fight's end: what changed in it is worked out now; nothing changed, nothing to do)
+		DT:On("PLAYER_REGEN_ENABLED", function() B.AfterFight() end)
 		DT:On("PLAYER_LEVEL_UP", function() resolved = nil end) -- (the caps go with the level)
 		-- (a bag change that leaves what may be worn as it was is no work: Inventory has read the bags by now, it was enabled first)
 		DT:On("BAG_UPDATE_DELAYED", function()

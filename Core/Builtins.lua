@@ -29,9 +29,10 @@ B.LIST = {
 		cvars = { { "enableFloatingCombatText", "1", "0" }, { "floatingCombatTextCombatDamage", "1", "0" } } },
 	-- (ticked: the spacing begins close together; the two steppers under the list change it from there)
 	-- (Forever has nameplateStackingTypes in place of the old nameplateMotion: a bit for enemies and one for friends,
-	-- which the game itself sets and reads. ponytail: both at once; a tick each if they are wanted apart)
-	{ id = "stackPlates", label = "Nameplates stack instead of overlapping", cvars = { { "nameplateMotion", "1", "0" } },
-		bits = { "nameplateStackingTypes", "NamePlateStackType" },
+	-- kept as a text of the game's own making, so set and read bit by bit with the game's calls. Ticked: the
+	-- enemies' bit alone; friends' nameplates overlap)
+	{ id = "stackPlates", label = "Enemy nameplates stack instead of overlapping", cvars = { { "nameplateMotion", "1", "0" } },
+		bits = { "nameplateStackingTypes", "NamePlateStackType", "Enemy" },
 		after = function(on) if on then B.Space("nameplateOverlapH", 0.5) B.Space("nameplateOverlapV", 0.6) end end },
 }
 
@@ -50,10 +51,11 @@ function B.Entry(id)
 	end
 end
 
--- an entry's bits = { setting, the name of the game's list of its bits }: the bits, where this client has both
+-- an entry's bits = { setting, the name of the game's list of its bits, the one bit that is "on" }: the list,
+-- where this client has it all
 local function Bits(entry)
 	local list = entry.bits and Enum and Enum[entry.bits[2]]
-	if list and C_CVar and C_CVar.GetCVarBitfield and C_CVar.SetCVarBitfield and Get(entry.bits[1]) then return list end
+	if list and list[entry.bits[3]] and C_CVar and C_CVar.GetCVarBitfield and C_CVar.SetCVarBitfield and Get(entry.bits[1]) then return list end
 end
 
 -- has the client any of its settings?
@@ -67,8 +69,9 @@ end
 
 function B.On(entry)
 	local any = false
-	for _, bit in pairs(Bits(entry) or {}) do
-		local ok, on = pcall(C_CVar.GetCVarBitfield, entry.bits[1], bit)
+	local bits = Bits(entry)
+	if bits then
+		local ok, on = pcall(C_CVar.GetCVarBitfield, entry.bits[1], bits[entry.bits[3]])
 		if not (ok and on) then return false end
 		any = true
 	end
@@ -93,7 +96,13 @@ function B.Set(entry, on)
 	for _, c in ipairs(entry.cvars) do
 		if set and Get(c[1]) then pcall(set, c[1], on and c[2] or c[3]) end
 	end
-	for _, bit in pairs(Bits(entry) or {}) do pcall(C_CVar.SetCVarBitfield, entry.bits[1], bit, on) end
+	local bits = Bits(entry)
+	if bits then
+		-- (first to what the game ships with: a value written as a plain number, as 0.66.1 did, is one it cannot read)
+		local default = C_CVar.GetCVarDefault and select(2, pcall(C_CVar.GetCVarDefault, entry.bits[1]))
+		if set and type(default) == "string" then pcall(set, entry.bits[1], default) end
+		for name, bit in pairs(bits) do pcall(C_CVar.SetCVarBitfield, entry.bits[1], bit, on and name == entry.bits[3]) end
+	end
 	if entry.after then entry.after(on) end
 	return true
 end

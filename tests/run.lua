@@ -2104,15 +2104,18 @@ click(section("All items"))
 		click(Bi.boxes.stackPlates)
 		eq(cvars.nameplateMotion .. " " .. cvars.nameplateOverlapH .. " " .. cvars.nameplateOverlapV, "1 0.5 0.6", "ticked: stacking, close together to begin with")
 		-- a client with the newer setting in its place: bits the game sets and reads itself
-		local bits, wasEnum, wasC = { [1] = true }, e.Enum, e.C_CVar
+		local bits, wasEnum, wasC = { [1] = true }, e.Enum, e.C_CVar -- (as below: a local of this function, not of the main chunk)
 		cvars.nameplateMotion, cvars.nameplateStackingTypes = nil, "?"
 		e.Enum = { NamePlateStackType = { Enemy = 1, Friendly = 3 } }
 		e.C_CVar = { GetCVar = e.GetCVar, SetCVar = e.SetCVar, GetCVarBitfield = function(_, bit) return bits[bit] or false end, SetCVarBitfield = function(_, bit, on) bits[bit] = on end }
 		V1.DT.UI:Refresh()
-		eq(Bi.boxes.stackPlates.enabled, true, "offered"); eq(Bi.boxes.stackPlates.checked, false, "enemies alone: not ticked")
+		eq(Bi.boxes.stackPlates.enabled, true, "offered"); eq(Bi.boxes.stackPlates.checked, true, "enemies stacking: ticked")
+		bits = { [3] = true }
+		V1.DT.UI:Refresh()
+		eq(Bi.boxes.stackPlates.checked, false, "friends alone: not ticked")
 		Bi.boxes.stackPlates.checked = true
 		click(Bi.boxes.stackPlates)
-		check(bits[1] and bits[3], "ticked: enemies and friends both"); eq(cvars.nameplateMotion, nil, "(a setting the client lacks is not made)"); eq(Bi.boxes.stackPlates.checked, true, "and it shows")
+		check(bits[1] and not bits[3], "ticked: enemies stack, friends do not"); eq(cvars.nameplateMotion, nil, "(a setting the client lacks is not made)"); eq(Bi.boxes.stackPlates.checked, true, "and it shows")
 		Bi.boxes.stackPlates.checked = false
 		click(Bi.boxes.stackPlates)
 		check(not bits[1] and not bits[3], "unticked: neither")
@@ -5086,13 +5089,14 @@ do
 		e.C_Container.GetContainerFreeSlots = function(bag) return bag == 0 and { 3, 4 } or { 1, 2, 3, 4, 5 } end
 		e.C_Container.PickupContainerItem = function(bag, slot) put[#put + 1] = bag .. ":" .. slot end
 		A.DT.Tools.Open("fall")
-		eq(Fa.db.settings.on, false, "off to begin with")
+		eq(Fa.db.settings.on, false, "off to begin with"); eq(Fa.driver.shown, false, "and then no work in any frame")
 		falling = true
 		Fa.Tick(100); Fa.Tick(105)
 		eq(#picked, 0, "switched off: a long fall takes nothing off")
 		falling = false; Fa.Tick(106)
 		Fa.box.checked = true
 		click(Fa.box)
+		eq(Fa.driver.shown, true, "switched on: it watches")
 		check(Fa.status.text:find("kills after 2.7 seconds", 1, true), "the page says when a fall kills at my health: " .. tostring(Fa.status.text))
 		falling = true
 		Fa.Tick(200); Fa.Tick(201); Fa.Tick(202)
@@ -5143,6 +5147,7 @@ do
 		Fa.Tick(405)
 		Fa.box.checked = false
 		click(Fa.box)
+		eq(Fa.driver.shown, false, "switched off again: it stops")
 		e.IsFalling, e.UnitHealth, e.UnitHealthMax, e.GetInventoryItemID, e.GetInventoryItemDurability, e.PickupInventoryItem, e.ClearCursor, e.EquipItemByName, e.UnitIsDeadOrGhost = was[1], was[2], was[3], was[4], was[5], was[6], was[7], was[8], was[9]
 		e.C_Container.GetContainerNumFreeSlots, e.C_Container.GetContainerFreeSlots, e.C_Container.PickupContainerItem = was[10], was[11], was[12]
 	end)()

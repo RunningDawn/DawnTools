@@ -6,6 +6,13 @@
 local _, DT = ...
 
 DT.CHANGELOG = {
+	{ "0.67.2", "2026-12-18", {
+		"Built-ins: the nameplate tick is for enemy nameplates only now (friends' overlap), and it mends the setting an earlier version left in a state the game could not read.",
+	} },
+	{ "0.67.1", "2026-12-18", {
+		"BiS: no longer works the sets out again after every fight, only when something changed in it. That was a short freeze on the first item you pointed at after a fight.",
+		"Fall: does no work at all while its box is not ticked.",
+	} },
 	{ "0.67.0", "2026-12-18", {
 		"The command is /dawn now (or /dawntools): /dt belongs to the Details damage meter, which took it when both were installed. So /dawn perf, /dawn selftest and the rest. The short ones stay: /dtmarket, /dtfall and so on.",
 	} },

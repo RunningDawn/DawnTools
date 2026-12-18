@@ -150,7 +150,15 @@ end
 function F.Set(key, value)
 	F.db.settings[key] = value
 	F.Refresh()
-	if key == "on" then DT.Tools.Show() end -- (its sub-tab changes colour)
+	if key == "on" then
+		-- (switched off: no work in any frame; what is off goes back on)
+		if F.driver then F.driver:SetShown(value and true or false) end
+		if not value then
+			F.t0, F.done = nil, nil
+			F.Back()
+		end
+		DT.Tools.Show() -- (its sub-tab changes colour)
+	end
 end
 
 local function Build(panel)
@@ -217,6 +225,8 @@ DT:RegisterModule("fall", {
 		DT:RegisterTool({ id = "fall", title = "Fall", order = 39, create = Build, onShow = F.Refresh,
 			active = function() return F.db.settings.on end })
 		local driver = CreateFrame("Frame")
+		F.driver = driver
+		driver:SetShown(F.db.settings.on and true or false)
 		DT.OnUpdate(driver, "tool: Fall", function() F.Tick(GetTime()) end)
 		-- (alive again after the death: what was taken off goes back on)
 		for _, event in ipairs({ "PLAYER_UNGHOST", "PLAYER_ALIVE", "PLAYER_ENTERING_WORLD" }) do
