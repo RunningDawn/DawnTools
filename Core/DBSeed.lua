@@ -227,7 +227,7 @@ function S.Rebuild()
 	DT:Fire("DT_DATA_UPDATE")
 end
 
--- for /dt db: what of it the store holds, and of which version
+-- for /dawn db: what of it the store holds, and of which version
 function S.Status()
 	local function Of(source)
 		local row = DB.Row("base:" .. source)

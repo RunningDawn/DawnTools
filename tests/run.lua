@@ -417,7 +417,7 @@ local now, timers, clients, sent = 0, {}, {}, {}
 -- whisper addressed "Name-Smith" arrives (off: "Name-Smith" everywhere)
 local FOREVER = { names = false }
 -- A stand-in for LibDeflate: the real one compresses correctly under fengari but does not inflate (not even a
--- stored block), so it cannot run here. It is checked in the game instead, by /dt selftest ("message packing").
+-- stored block), so it cannot run here. It is checked in the game instead, by /dawn selftest ("message packing").
 local LibDeflate = {
 	CompressDeflate = function(_, text) return "Z" .. text end,
 	DecompressDeflate = function(_, text) return text:sub(1, 1) == "Z" and text:sub(2) or nil end,
@@ -1116,7 +1116,7 @@ check(A.M.Sync:Status():find("guild members seen", 1, true), "Alice's status cou
 ---------------------------------------------------------------------------
 
 local C = NewClient("Carol", {
-	globals = function(env) env.SLASH_OTHERADDON1 = "/dt" end,
+	globals = function(env) env.SLASH_OTHERADDON1 = "/dawn" end,
 	before = function(DT)
 		DT:RegisterModule("demo", { title = "Demo", tab = { id = "demo", title = "Demo", defaultOrder = 20, create = function() end } })
 		DT:RegisterModule("early", { title = "Early", tab = { id = "early", title = "Early", defaultOrder = 5, create = function() end } })
@@ -1128,8 +1128,8 @@ local function ids(list)
 	return table.concat(out, " ")
 end
 local UI = C.DT.UI
-eq(C.env.SLASH_DAWNTOOLS1, "/dawntools", "the long command"); eq(C.env.SLASH_DAWNTOOLS2, "/dawn", "/dt is left to the addon that has it: the next short one, with no gap in the numbers"); eq(C.env.SLASH_DAWNTOOLS3, nil, "and no third")
-eq(A.env.SLASH_DAWNTOOLS2, "/dt", "and taken when free"); eq(A.env.SLASH_DAWNTOOLS3, "/dawn", "with /dawn beside it"); eq(A.env.SLASH_DAWNTOOLS_MARKET1, "/dtmarket", "the module's short command")
+eq(C.env.SLASH_DAWNTOOLS1, "/dawntools", "the long command"); eq(C.env.SLASH_DAWNTOOLS2, nil, "/dawn is left to the addon that has it")
+eq(A.env.SLASH_DAWNTOOLS2, "/dawn", "and taken when free"); eq(A.env.SLASH_DAWNTOOLS3, nil, "/dt is not asked for: another addon's"); eq(A.env.SLASH_DAWNTOOLS_MARKET1, "/dtmarket", "the module's short command")
 eq(ids(UI:TabList()), "home early market favs demo inventory craft world combat bis tools", "tabs in their default order")
 UI:MoveTab("demo", -1)
 eq(ids(UI:TabList()), "home early market demo favs inventory craft world combat bis tools", "a tab moved up")
@@ -1172,10 +1172,10 @@ do
 	C.DT.db.tabs.hidden.home = nil
 end
 C.slash("market")
-eq(C.DT.db.lastTab, "market", "/dt market opens a hidden tab all the same")
+eq(C.DT.db.lastTab, "market", "/dawn market opens a hidden tab all the same")
 C.env.SlashCmdList.DAWNTOOLS_MARKET()
 C.slash("settings")
-eq(C.DT.db.lastTab, "settings", "/dt settings")
+eq(C.DT.db.lastTab, "settings", "/dawn settings")
 C.slash("debug market")
 check(C.DT.db.debug.market, "debug on")
 C.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 100)
@@ -1186,7 +1186,7 @@ C.slash("debug market")
 C.slash("probe")
 check(C.printed[#C.printed]:find("Carol", 1, true), "the probe names me")
 C.slash("help")
-check(C.printed[#C.printed]:find("/dt market", 1, true), "help lists the tabs")
+check(C.printed[#C.printed]:find("/dawn market", 1, true), "help lists the tabs")
 C.launcher.OnClick(nil, "RightButton")
 C.launcher.OnClick(nil, "LeftButton")
 C.launcher.OnTooltipShow(C.env.GameTooltip)
@@ -1199,13 +1199,13 @@ check(C.DT.Money(12345):find("^1|T.-GoldIcon.-|t 23|T.-SilverIcon.-|t 45|T.-Copp
 check(C.DT.Money(45):find("^45|T.-CopperIcon.-|t$") and C.DT.Money(-205):find("^%-2|T"), "only the coins there are, and a minus where it is one")
 C.DT.db.settings.coins = false
 eq(C.DT.Money(12345), "1g 23s 45c", "switched off: letters")
--- what goes out and comes in is counted, for /dt sync
+-- what goes out and comes in is counted, for /dawn sync
 do
 	local st = C.DT.Comms.stats
 	local okBefore, blockedBefore = st.ok, st.blocked
 	C.printed = {}
 	C.env.SlashCmdList.DAWNTOOLS("sync")
-	check(st.ok > okBefore or st.blocked > blockedBefore, "/dt sync says HELLO (or notes why it could not)")
+	check(st.ok > okBefore or st.blocked > blockedBefore, "/dawn sync says HELLO (or notes why it could not)")
 	local said = table.concat(C.printed, "\n")
 	check(said:find("Sent: %d+ pieces") and said:find("My HELLO:") and said:find("Heard: %d+ messages"), "and prints the counts: " .. said)
 	local n = st.ok + st.blocked
@@ -2097,6 +2097,36 @@ click(section("All items"))
 		click(Bi.boxes.errorSpeech)
 		eq(cvars.Sound_EnableErrorSpeech, "1", "unticked: the voice is back")
 		for _, entry in ipairs(Bi.LIST) do check(Bi.boxes[entry.id], "a box for " .. entry.id) end
+		cvars.nameplateMotion, cvars.nameplateOverlapH, cvars.nameplateOverlapV = "0", "0.800000", "1.100000"
+		V1.DT.UI:Refresh()
+		eq(Bi.boxes.stackPlates.checked, false, "nameplates overlapping: not ticked")
+		Bi.boxes.stackPlates.checked = true
+		click(Bi.boxes.stackPlates)
+		eq(cvars.nameplateMotion .. " " .. cvars.nameplateOverlapH .. " " .. cvars.nameplateOverlapV, "1 0.5 0.6", "ticked: stacking, close together to begin with")
+		-- a client with the newer setting in its place: bits the game sets and reads itself
+		local bits, wasEnum, wasC = { [1] = true }, e.Enum, e.C_CVar
+		cvars.nameplateMotion, cvars.nameplateStackingTypes = nil, "?"
+		e.Enum = { NamePlateStackType = { Enemy = 1, Friendly = 3 } }
+		e.C_CVar = { GetCVar = e.GetCVar, SetCVar = e.SetCVar, GetCVarBitfield = function(_, bit) return bits[bit] or false end, SetCVarBitfield = function(_, bit, on) bits[bit] = on end }
+		V1.DT.UI:Refresh()
+		eq(Bi.boxes.stackPlates.enabled, true, "offered"); eq(Bi.boxes.stackPlates.checked, false, "enemies alone: not ticked")
+		Bi.boxes.stackPlates.checked = true
+		click(Bi.boxes.stackPlates)
+		check(bits[1] and bits[3], "ticked: enemies and friends both"); eq(cvars.nameplateMotion, nil, "(a setting the client lacks is not made)"); eq(Bi.boxes.stackPlates.checked, true, "and it shows")
+		Bi.boxes.stackPlates.checked = false
+		click(Bi.boxes.stackPlates)
+		check(not bits[1] and not bits[3], "unticked: neither")
+		e.Enum, e.C_CVar = wasEnum, wasC
+		cvars.nameplateMotion, cvars.nameplateStackingTypes = "1", nil
+		local sp = Bi.space.nameplateOverlapH
+		click(sp.more); click(sp.more)
+		eq(cvars.nameplateOverlapH, "0.7", "the + of a spacing: a tenth more each click"); eq(sp.value.text, "0.7", "shown beside it"); eq(Bi.boxes.stackPlates.checked, true, "the tick stays")
+		for _ = 1, 10 do click(sp.less) end
+		eq(cvars.nameplateOverlapH, "0.1", "never below a tenth")
+		V1.combat = true
+		click(sp.more)
+		eq(cvars.nameplateOverlapH, "0.1", "not in a fight")
+		V1.combat = false
 		e.GetCVar, e.SetCVar, e.MultiActionBar_Update = nil, nil, nil
 		V1.DT.UI:ShowSection("sync")
 	end)()
@@ -4748,7 +4778,7 @@ do
 	eq(target.placed, "portrait", "with it: above its portrait"); eq(focus.placed, "free", "the focus frame is not there: free")
 	-- the Tools tab and the Range sub-tab
 	A.slash("range")
-	eq(Tools.buttons[1].text, "|cff40ff40Range|r", "/dt range opens the Tools tab on the Range sub-tab"); eq(Tools.buttons[1].shown, true, "its sub-tab button is there")
+	eq(Tools.buttons[1].text, "|cff40ff40Range|r", "/dawn range opens the Tools tab on the Range sub-tab"); eq(Tools.buttons[1].shown, true, "its sub-tab button is there")
 	eq(Range.ticks.locked.checked, true, "locked to begin with"); eq(Range.ticks.portrait.checked, true, "and above the portrait"); eq(Range.sizeText.text, "16", "the size")
 	eq(target.box.shown, false, "locked: no box to drag")
 	Range.ticks.locked.checked = false
@@ -5758,7 +5788,7 @@ eq(death.hits[2][5], nil, "a plain swing is not")
 		table.remove(Combat.db.deaths)
 		local n = #A.printed
 		A.slash("deathtest")
-		check(#A.printed > n + 1 and A.printed[n + 1]:find("deathtest: the combat log is closed", 1, true), "/dt deathtest prints the notes")
+		check(#A.printed > n + 1 and A.printed[n + 1]:find("deathtest: the combat log is closed", 1, true), "/dawn deathtest prints the notes")
 	end)()
 	A.env.UnitGUID = function(u) if u == "target" then return "Player-Zed" end return oldGUID(u) end
 	A.env.UnitName = function(u) if u == "target" then return "Zed" end return oldName and oldName(u) end
@@ -5964,7 +5994,7 @@ do
 	check(craft and world and not place("fish") and not place("npc"), "Craft and World are on the bar; their sub-tabs are not")
 	eq(craft.subs[1].id .. " " .. craft.subs[2].id, "fish food", "Craft holds Fish and Food"); eq(world.subs[1].id .. " " .. world.subs[2].id, "npc quest", "World holds NPC and Quests")
 	A.slash("food")
-	eq(A.DT.db.lastTab, "craft", "/dt food opens Craft"); eq(craft.current, "food", "on the Food sub-tab")
+	eq(A.DT.db.lastTab, "craft", "/dawn food opens Craft"); eq(craft.current, "food", "on the Food sub-tab")
 	eq(craft.buttons[1].text, "Fishing", "with a row of its sub-tabs"); eq(craft.buttons[2].text, "Cooking", "both")
 	;(function() -- the professions: First Aid beside them, the rest behind a line
 		local titles = {}
@@ -6596,13 +6626,13 @@ end
 	check(#X.printed == before + 1 and X.printed[#X.printed]:find(GAIN, 1, true), "a roll: a line in the chat")
 	X.fire("START_LOOT_ROLL", 2)
 	eq(#X.printed, before + 1, "none for what is not gear")
-	-- /dt bis <item>: where an item stands, step by step
+	-- /dawn bis <item>: where an item stands, step by step
 	X.slash("bis |cffffffff|Hitem:9003::|h[Helm]|h|r")
 	local why = table.concat(X.printed, "\n", before + 2)
-	check(why:find("BiS 9003: usable: true", 1, true) and why:find("vs worn:", 1, true), "/dt bis says where an item stands: " .. why)
+	check(why:find("BiS 9003: usable: true", 1, true) and why:find("vs worn:", 1, true), "/dawn bis says where an item stands: " .. why)
 	local at = #X.printed
 	X.slash("bis load")
-	check((X.printed[at + 1] or ""):find("BiS loader: running", 1, true) and table.concat(X.printed, "\n", at + 1):find("not given up", 1, true) and X.printed[#X.printed]:find("never answered", 1, true), "/dt bis load says where the loader is")
+	check((X.printed[at + 1] or ""):find("BiS loader: running", 1, true) and table.concat(X.printed, "\n", at + 1):find("not given up", 1, true) and X.printed[#X.printed]:find("never answered", 1, true), "/dawn bis load says where the loader is")
 	-- facts kept by version 3: only dodge/parry/block gear and weapons are learned anew
 	local old = { factsV = 3, facts = { [1] = { loc = "INVTYPE_HEAD", s = { sta = 5 } }, [2] = { loc = "INVTYPE_CHEST", s = { dodge = 18 } },
 		[3] = { loc = "INVTYPE_2HWEAPON", s = { str = 9 } }, [4] = false } }
@@ -7230,7 +7260,7 @@ end)()
 	eq(B.Left(), 0, "after a while every item is known or given up on")
 	local was = #X.printed
 	B.Why("999999")
-	check(table.concat(X.printed, " | ", was + 1):find("item list: not in it", 1, true), "/dt bis says why an item is not in the catalog: " .. table.concat(X.printed, " | ", was + 1))
+	check(table.concat(X.printed, " | ", was + 1):find("item list: not in it", 1, true), "/dawn bis says why an item is not in the catalog: " .. table.concat(X.printed, " | ", was + 1))
 	local most = 0
 	for id, n in pairs(asked.by) do
 		most = math.max(most, n)
@@ -7675,7 +7705,7 @@ end)()
 	eq(whispers(), 0, "sharing not agreed to: not a whisper"); eq(b.Row("npc:9000"), nil, "and nothing taken in")
 	check(not sent[#sent].text:find(a.Root(), 1, true), "nor is the store's hash said on the guild channel")
 	A1.slash("db")
-	eq(A1.popups[#A1.popups], "DAWNTOOLS_SHARE", "/dt db asks, once, whether to share")
+	eq(A1.popups[#A1.popups], "DAWNTOOLS_SHARE", "/dawn db asks, once, whether to share")
 	A1.env.StaticPopupDialogs.DAWNTOOLS_SHARE.OnAccept()
 	eq(A1.DT.db.settings.share, true, "yes is kept")
 	step(700)
@@ -7912,7 +7942,7 @@ end)()
 	eq(n.Take("npc:1", ("npc:300\t%d\tguild\tFar Trader;1;Nowhere"):format(Now())), 0, "nor does a sighting from the wire, however new")
 	eq(#N1.DT.Finds.All(true), 0, "they are known there, not finds")
 	N1.slash("db")
-	check(N1.printed[#N1.printed - 3]:find("base rows", 1, true), "/dt db says where the base rows are from: " .. N1.printed[#N1.printed - 3])
+	check(N1.printed[#N1.printed - 3]:find("base rows", 1, true), "/dawn db says where the base rows are from: " .. N1.printed[#N1.printed - 3])
 
 	-- a member who has the source is a referee: a row of its own version that says something else is put right,
 	-- and the right one then stands wherever the two meet
@@ -8063,7 +8093,7 @@ end)()
 	eq(T.Dungeons[2][1], "Deep \"Quote\" Mine", "a name with anything in it"); eq(T.Dungeons[2][4][1][4][2], 12.5, "a drop chance"); eq(T.Dungeons[2][4][1][3], 1, "a rare")
 	eq(T.Dungeon.DropOf(872).name, "First Boss", "the Dungeons tab knows who drops what"); eq(T.Craft.ByItem(6452), 100001, "and the profession tabs which recipe makes an item")
 	S1.slash("db")
-	check(S1.printed[#S1.printed - 2]:find("3 recipes and 1 vendor prices (SkillUp Forever v9), 3 bosses (OneForAll 7.0); this machine has the seed", 1, true), "/dt db says what is held: " .. S1.printed[#S1.printed - 2])
+	check(S1.printed[#S1.printed - 2]:find("3 recipes and 1 vendor prices (SkillUp Forever v9), 3 bosses (OneForAll 7.0); this machine has the seed", 1, true), "/dawn db says what is held: " .. S1.printed[#S1.printed - 2])
 	-- a newcomer asks every member who holds it, and none of them for what another is sending or has sent
 	;(function()
 		local function big(env)
@@ -8164,7 +8194,7 @@ end)()
 	M1.DT.UI:Show("dungeon")
 	local said
 	for _, w in ipairs(M1.widgets) do if w.kind == "FontString" and type(w.text) == "string" and w.text:find("No dungeons known yet", 1, true) then said = w.text end end
-	check(said and said:find("/dt db", 1, true), "the Dungeons tab says where they come from")
+	check(said and said:find("/dawn db", 1, true), "the Dungeons tab says where they come from")
 	-- with the game database shared it comes from the guild
 	S1.DT.db.settings.share, M1.DT.db.settings.share = true, true
 	step(700)

@@ -2018,7 +2018,7 @@ function Pool(who)
 	return out
 end
 
--- /dt bis <item>: every step an item goes through, to see where it falls out
+-- /dawn bis <item>: every step an item goes through, to see where it falls out
 function B.Why(arg)
 	if arg == "load" then -- (the loader: where it is, and a few of the items it still waits for)
 		local c, facts, n = Catalog(), B.db and B.db.facts or {}, 0
@@ -2045,7 +2045,7 @@ function B.Why(arg)
 		return
 	end
 	local id =tonumber(tostring(arg):match("item:(%d+)") or tostring(arg):match("^(%d+)$"))
-	if not id then DT:Print("/dt bis <item link or number>") return end
+	if not id then DT:Print("/dawn bis <item link or number>") return end
 	local s, c = B.State(), Catalog()
 	local function Say(...) DT:Print("BiS %d: " .. select(1, ...), id, select(2, ...)) end
 	if c then Say("catalog: %s%s", tostring(c.kind[id] or "NOT in it"), c.boss[id] and (", dropped in " .. tostring(c.boss[id].name)) or "")

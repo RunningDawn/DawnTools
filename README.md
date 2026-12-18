@@ -2,9 +2,9 @@
 
 Guild tools for **Running Dawn** on **WoW: Forever 1.60.1**.
 
-One window (`/dt`, or the minimap button) with a tab per tool. Most of it works for anyone; the shared parts need guild mates who run it too.
+One window (`/dawn`, or the minimap button) with a tab per tool. Most of it works for anyone; the shared parts need guild mates who run it too.
 
-**DawnTools does not come with the game's data.** Recipes, dungeons, and the lists of NPCs, quests and items live in a database on your own computer, and reach it from guild members who have them once you agree to share the game database (asked a little after login, or `/dt db`). Until then the profession, Dungeons and World tabs say they have nothing to list. With the QuestieDB addon installed, the World tabs work at once, and you become a source of its lists for the guild.
+**DawnTools does not come with the game's data.** Recipes, dungeons, and the lists of NPCs, quests and items live in a database on your own computer, and reach it from guild members who have them once you agree to share the game database (asked a little after login, or `/dawn db`). Until then the profession, Dungeons and World tabs say they have nothing to list. With the QuestieDB addon installed, the World tabs work at once, and you become a source of its lists for the guild.
 
 ## What is in it
 
@@ -60,14 +60,14 @@ Optional addons it works with: QuestieDB (World tabs; Questie adds dungeon entra
 
 | Command | Does |
 |---|---|
-| `/dt` | Open or close the window |
-| `/dt <tab>` | Open a tab: `market`, `npc`, `combat`, `range`, ... |
-| `/dt sync` | Show whether guild messages get out and come in |
-| `/dt db` | What the game database holds: rows, size, where its lists are from, how many recipes and bosses |
-| `/dt db bench` | Measure what a large saved database costs and how fast guild whispers get through (see `docs/DATA.md`) |
-| `/dt reset` | Put the window back to its first size and place |
-| `/dt selftest` | Check the window in game |
-| `/dt probe` | List which game functions this server has |
+| `/dawn` | Open or close the window |
+| `/dawn <tab>` | Open a tab: `market`, `npc`, `combat`, `range`, ... |
+| `/dawn sync` | Show whether guild messages get out and come in |
+| `/dawn db` | What the game database holds: rows, size, where its lists are from, how many recipes and bosses |
+| `/dawn db bench` | Measure what a large saved database costs and how fast guild whispers get through (see `docs/DATA.md`) |
+| `/dawn reset` | Put the window back to its first size and place |
+| `/dawn selftest` | Check the window in game |
+| `/dawn probe` | List which game functions this server has |
 
 ## Known limits on WoW: Forever
 

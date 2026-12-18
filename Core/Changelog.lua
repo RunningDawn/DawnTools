@@ -6,6 +6,18 @@
 local _, DT = ...
 
 DT.CHANGELOG = {
+	{ "0.67.0", "2026-12-18", {
+		"The command is /dawn now (or /dawntools): /dt belongs to the Details damage meter, which took it when both were installed. So /dawn perf, /dawn selftest and the rest. The short ones stay: /dtmarket, /dtfall and so on.",
+	} },
+	{ "0.66.2", "2026-12-18", {
+		"Built-ins: the stacking nameplates tick sets the game's setting the way the game itself does (0.66.1 wrote a value it did not understand).",
+	} },
+	{ "0.66.1", "2026-12-18", {
+		"Built-ins: the stacking nameplates tick works on this client now (it said \"not a setting of this client\").",
+	} },
+	{ "0.66.0", "2026-12-18", {
+		"Settings, Built-ins: a new tick, \"Nameplates stack instead of overlapping\", and under the list two - / + pairs for how far stacked nameplates keep apart, side to side and up and down.",
+	} },
 	{ "0.65.0", "2026-12-15", {
 		"Favourites: two auction prices for each item, your faction's auction house and the cross-faction one, side by side. Click a heading to sort by it.",
 	} },

@@ -557,7 +557,7 @@ function D.Refresh(scrolled)
 	local items = 0
 	for _, d in ipairs(lines) do items = items + (d.item and 1 or 0) end
 	note:SetText(picked and ("%s%s: %d bosses, %d drops listed"):format(picked.name, picked.lo and ("  |cff888888levels|r %s"):format(Levels(picked)) or "", #picked.bosses, items)
-		or "|cff888888No dungeons known yet. DawnTools does not come with them: they reach you from guild members, with the game database shared (/dt db).|r")
+		or "|cff888888No dungeons known yet. DawnTools does not come with them: they reach you from guild members, with the game database shared (/dawn db).|r")
 end
 
 local function Show()

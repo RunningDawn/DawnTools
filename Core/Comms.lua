@@ -23,7 +23,7 @@ AceComm:Embed(Comms)
 local nonce = tostring(math.random(1, 999999999))
 local lastHello, rate, nagged = -1000, {}, false
 
--- What went out and came in this session, counted: /dt sync and the Market status show it. Nothing here
+-- What went out and came in this session, counted: /dawn sync and the Market status show it. Nothing here
 -- changes what is sent; it is for finding out why two members do not hear each other.
 --   ok, refused  pieces the game took / refused (code: its last answer when it refused)
 --   blocked      sends not tried, and why the last one was not
@@ -104,7 +104,7 @@ end
 function Comms:Hello()
 	-- nothing goes to the guild before the player says yes (SetSharing sends the first one)
 	if not DT:Shares() then
-		stats.blocked, stats.why = stats.blocked + 1, "sharing is off" -- (so /dt sync says why nothing went)
+		stats.blocked, stats.why = stats.blocked + 1, "sharing is off" -- (so /dawn sync says why nothing went)
 		return
 	end
 	local parts = { nonce, DT.VERSION }
@@ -144,7 +144,7 @@ function Comms:Report()
 	return lines
 end
 
--- /dt sync: says HELLO (once a minute at most), and prints the counts now and a few seconds on
+-- /dawn sync: says HELLO (once a minute at most), and prints the counts now and a few seconds on
 local lastAsked = -1000
 function Comms:Diagnose()
 	if GetTime() - lastAsked >= 60 then

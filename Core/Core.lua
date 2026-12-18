@@ -4,7 +4,7 @@
 local ADDON, DT = ...
 _G.DawnTools = DT
 
-DT.VERSION = "0.65.0" -- keep in step with the .toc
+DT.VERSION = "0.67.0" -- keep in step with the .toc
 DT.LOGO = "Interface\\AddOns\\DawnTools\\logo"
 
 local DEFAULTS = {
@@ -18,7 +18,7 @@ local DEFAULTS = {
 ---------------------------------------------------------------------------
 
 local frame = CreateFrame("Frame")
-local handlers, where = {}, {} -- (where: [handler] = the file and line that asked for it, for /dt perf)
+local handlers, where = {}, {} -- (where: [handler] = the file and line that asked for it, for /dawn perf)
 
 function DT:On(event, fn)
 	if not handlers[event] then
@@ -33,7 +33,7 @@ function DT:On(event, fn)
 end
 
 -- (each handler on its own: one that fails is reported and the rest still run)
--- How long what runs takes, and how much memory it makes, for /dt perf:
+-- How long what runs takes, and how much memory it makes, for /dawn perf:
 -- [name] = { n = times, ms = in all, max = the longest once, kb = memory made in all, kbmax = the most once }
 -- (memory made: what Lua holds after less before; a clean-up of the garbage in between shows as none)
 DT.perf = {}
@@ -62,9 +62,9 @@ function DT:Fire(event, ...)
 	for _, fn in ipairs(handlers[event] or {}) do DT.Timed(event .. " " .. (where[fn] or "?"), fn, ...) end
 end
 
--- /dt perf: the slowest since the /reload, by the longest single run. "/dt perf all": by the time in all (what
--- runs often), "/dt perf mem": by the memory made (churn), "/dt perf gc": memory before and after a clean-up
--- (a short freeze), "/dt perf reset": start again.
+-- /dawn perf: the slowest since the /reload, by the longest single run. "/dawn perf all": by the time in all (what
+-- runs often), "/dawn perf mem": by the memory made (churn), "/dawn perf gc": memory before and after a clean-up
+-- (a short freeze), "/dawn perf reset": start again.
 local function AddonKB()
 	if UpdateAddOnMemoryUsage then UpdateAddOnMemoryUsage() end
 	local get = (C_AddOns and C_AddOns.GetAddOnMemoryUsage) or GetAddOnMemoryUsage
@@ -82,7 +82,7 @@ function DT.PerfReport(how)
 	local list = {}
 	for name, p in pairs(DT.perf) do list[#list + 1] = { name = name, p = p } end
 	table.sort(list, function(a, b) return a.p[by] > b.p[by] end)
-	DT:Print("perf since the /reload, %s. DawnTools holds %.1f MB now. (/dt perf all | mem | gc | reset)",
+	DT:Print("perf since the /reload, %s. DawnTools holds %.1f MB now. (/dawn perf all | mem | gc | reset)",
 		by == "ms" and "by time in all" or by == "kb" and "by memory made" or "by the longest once", AddonKB() / 1024)
 	for i = 1, math.min(12, #list) do
 		local p = list[i].p
@@ -101,7 +101,7 @@ function DT:Print(msg, ...)
 	print("|cffc6ad5eDawnTools|r: " .. msg)
 end
 
--- /dt debug <module>
+-- /dawn debug <module>
 function DT:Debug(module, msg, ...)
 	if self.db and self.db.debug[module] then self:Print("|cff888888[" .. module .. "] " .. msg .. "|r", ...) end
 end
@@ -378,7 +378,7 @@ local function Probe()
 		tostring(DT.me), tostring(GetGuildInfo and GetGuildInfo("player") or nil), tostring(DT.Comms.self or "not heard yet"), peers)
 end
 
--- true when no addon has claimed the command (SLASH_FOO1 = "/dt")
+-- true when no addon has claimed the command (SLASH_FOO1 = "/dawn")
 -- (the slash commands taken, read off _G once at login: a walk of every global is a tenth of a second or more)
 local taken
 local function SlashFree(cmd)
@@ -453,8 +453,8 @@ local function Slash(input)
 			for _, tab in ipairs(mod.tabs or { mod.tab }) do tabs[#tabs + 1] = tab.id end
 		end
 		tabs[#tabs + 1] = "settings"
-		DT:Print("/dt (window) | /dt %s | /dt debug <%s> | /dt probe | /dt perf (what is slow) | /dt sync (guild messages: what goes out and comes in) | /dt selftest | /dt reset (window size and place) | /dt db (the game database) | /dt bis <item> | /dt <a tool's name>",
-			table.concat(tabs, " | /dt "), table.concat(DT.order, "|"))
+		DT:Print("/dawn (window) | /dawn %s | /dawn debug <%s> | /dawn probe | /dawn perf (what is slow) | /dawn sync (guild messages: what goes out and comes in) | /dawn selftest | /dawn reset (window size and place) | /dawn db (the game database) | /dawn bis <item> | /dawn <a tool's name>",
+			table.concat(tabs, " | /dawn "), table.concat(DT.order, "|"))
 	end
 end
 
@@ -731,7 +731,7 @@ function DT:SetSharing(on)
 	end
 end
 
--- asked a little after login and by /dt db, while it has not been answered
+-- asked a little after login and by /dawn db, while it has not been answered
 function DT:AskToShare()
 	if self.db.settings.share == nil and IsInGuild() then StaticPopup_Show("DAWNTOOLS_SHARE") end
 end
@@ -744,7 +744,7 @@ StaticPopupDialogs.DAWNTOOLS_SHARE = {
 		.. "the settings), and what vendors ask; each of your characters' names and the recipes it knows, of cooking and "
 		.. "its other professions; what a quest gave you and the level you were; what a boss dropped and how often you "
 		.. "looted it; what you catch fishing, and where; the stats the game gave you of gear; and what you loot or meet that nobody knew, under a random number.\n\n"
-		.. "Nothing else is sent, and you can switch it off at any time: /dt settings.",
+		.. "Nothing else is sent, and you can switch it off at any time: /dawn settings.",
 	button1 = "Share", button2 = "No", -- (it is not asked again: the switch on the Settings tab is where to change one's mind)
 	OnAccept = function() DT:SetSharing(true) end,
 	-- (only a real no: a popup pushed aside by another one asks again next time)
@@ -760,8 +760,8 @@ DT:On("PLAYER_LOGIN", function()
 	local first, last = DT.first, nil
 	if UnitFullName then first, last = UnitFullName("player") end
 	DT.me = (first or DT.first or "?") .. (type(last) == "string" and last ~= "" and (" " .. last) or "")
-	-- (/dt is another addon's where one has it: Details!. Then the next short one)
-	DT:Print("version %s loaded. %s opens the window.", DT.VERSION, SlashFree("/dt") and "/dt" or SlashFree("/dawn") and "/dawn" or "/dawntools")
+	-- (/dawn is another addon's where one has it: Details!. Then the next short one)
+	DT:Print("version %s loaded. %s opens the window.", DT.VERSION, SlashFree("/dawn") and "/dawn" or "/dawntools")
 	C_Timer.After(5, function() DT:AskToShare() end)
 
 	for _, mod in DT:Enabled() do
@@ -776,7 +776,8 @@ DT:On("PLAYER_LOGIN", function()
 	SlashCmdList.DAWNTOOLS = Slash
 	SLASH_DAWNTOOLS1 = "/dawntools"
 	local n = 1 -- (the game reads SLASH_X1, 2, 3 up to the first that is missing: no gap)
-	for _, cmd in ipairs({ "/dt", "/dawn" }) do
+	-- (not /dt: the Details damage meter has it)
+	for _, cmd in ipairs({ "/dawn" }) do
 		if SlashFree(cmd) then n = n + 1 _G["SLASH_DAWNTOOLS" .. n] = cmd end
 	end
 	for _, mod in DT:Enabled() do

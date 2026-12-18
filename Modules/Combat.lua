@@ -168,7 +168,7 @@ local function Watch()
 end
 C.Watch = Watch
 
--- What each of the last deaths was made of, for /dt deathtest: why one was kept or not.
+-- What each of the last deaths was made of, for /dawn deathtest: why one was kept or not.
 local recapSaid = "not asked"
 local lastRecap -- the time of the newest hit in the recap last used
 local function Note(text)
@@ -305,7 +305,7 @@ local function Death()
 			end
 		end
 	end
-	-- what there was to go by, for /dt deathtest
+	-- what there was to go by, for /dawn deathtest
 	local sources, watchers = {}, {}
 	for _, a in ipairs(order) do sources[#sources + 1] = a[1] .. (a[3] and " (player)" or "") end
 	for name, at in pairs(onMe) do

@@ -884,7 +884,7 @@ local function NewView(prof)
 		v.sections, read = Rebuild()
 		Paint()
 		local list = v.list
-		countText:SetText(not next(DT.Recipes or {}) and (GREY .. "No recipes known yet. DawnTools does not come with them: they reach you from guild members, with the game database shared (/dt db).|r")
+		countText:SetText(not next(DT.Recipes or {}) and (GREY .. "No recipes known yet. DawnTools does not come with them: they reach you from guild members, with the game database shared (/dawn db).|r")
 			or ("%d recipes%s"):format(#list, read and (", %d of them known to this character"):format(Count(Me().ids) > 0 and (function()
 			local n = 0
 			for _, d in ipairs(list) do if Me().ids[d.spell] then n = n + 1 end end

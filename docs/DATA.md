@@ -192,7 +192,7 @@ and the same hash. A chunk is taken apart only when a row of it is looked at.
 ## 4. What is sent to the guild
 
 Nothing, until the player says yes in a popup. **One question and one switch for all of it** (from 0.47.0:
-`DT.db.settings.share`, `DT:Shares()`, asked a little after login and by `/dt db`; Settings > General). With it
+`DT.db.settings.share`, `DT:Shares()`, asked a little after login and by `/dawn db`; Settings > General). With it
 off: nothing sent, nothing taken in. A profile that is imported never carries it. Everything is an addon
 message (`Core/Comms.lua` to the guild; the game database itself by whisper to the member who asked,
 `Core/DBSync.lua`): none in a fight, none in an instance unless allowed, none once the switch is off (asked
@@ -232,7 +232,7 @@ wrong shape left out of the tables.
 its version should be (`DB.Referee`). When a chunk it takes holds a row of that source and version that says
 something else, it writes the right row one moment later than the wrong one (a base row's time ends in a free
 digit for this: up to 9 times), so the right one is the newer, and stands wherever the two meet from then on.
-A row of a later version than the machine's own is not its to judge. `/dt db` says how many were put right.
+A row of a later version than the machine's own is not its to judge. `/dawn db` says how many were put right.
 **Fingerprints.** Whoever writes a source's rows into the store (the import, the seed) writes beside them, a
 chunk each, the hash of those rows' keys and values: `fp:<source>:<chunk>`, a row of that source itself
 (`DB.Prints`). Fingerprints are asked for first in a fill. Before a chunk from another member is laid in
@@ -240,7 +240,7 @@ chunk each, the hash of those rows' keys and values: `fp:<source>:<chunk>`, a ro
 do not add up to it, something in them is wrong, and as there is no telling which row, none of them is taken
 from that member. So a machine WITHOUT the source can tell a broken copy from a whole one, and does not pass it
 on. A row a referee put right still adds up (the fingerprint is of values, not of times). Rows of another
-version than the fingerprint's, and chunks no fingerprint is held for, are taken as before. `/dt db` says how
+version than the fingerprint's, and chunks no fingerprint is held for, are taken as before. `/dawn db` says how
 many rows were refused.
 
 Both mend a broken or meddled-with store; neither stops a member who means harm (who could as well claim a
@@ -254,17 +254,17 @@ through at about 700 bytes a second from one sender (the sending library's own p
 character is addressed as the game names it ("First Surname").
 
 ```
-/dt db bench make          60,000 test rows into the saved file; says their size and memory
+/dawn db bench make          60,000 test rows into the saved file; says their size and memory
 /reload                    time it by hand, with and without the test rows
-/dt db bench read          how long reading every row takes
-/dt db bench clear
-/dt db bench send 200      200 test whispers to the targeted player, to a name (send 200 Name), or with
+/dawn db bench read          how long reading every row takes
+/dawn db bench clear
+/dawn db bench send 200      200 test whispers to the targeted player, to a name (send 200 Name), or with
                            nobody targeted to yourself: that goes by the server all the same
-/dt db bench got           on the receiving character: how many came in, how fast, how many are missing
-/dt db                     what the store holds: rows, chunks, size, hash, this install's origin, where the
+/dawn db bench got           on the receiving character: how many came in, how fast, how many are missing
+/dawn db                     what the store holds: rows, chunks, size, hash, this install's origin, where the
                            base rows are from, how many recipes and bosses
 ```
 
 Not measured: the size of the store with everything in it (base rows of a whole QuestieDB with their lists,
 recipes, dungeons), how long the import takes, and how long a new member's first fill takes at 700 bytes a
-second. `/dt db` after the import gives the first; the plan's step 1 asks for the rest.
+second. `/dawn db` after the import gives the first; the plan's step 1 asks for the rest.

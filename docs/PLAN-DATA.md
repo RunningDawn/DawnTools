@@ -53,7 +53,7 @@ took and whether the game stuttered. Not seen yet: anything between two players;
 without QuestieDB; the one question of sharing.
 
 Nothing to build. On the machine with QuestieDB and the seed addon: `/reload`, wait a few minutes out of a
-fight, `/dt db`.
+fight, `/dawn db`.
 
 - The base-rows line goes from "being imported, n of m" to "of QuestieDB …/6". Note how long it took and
   whether the game stuttered: the import now reads some twenty fields a thing, at about 2 ms a frame. What
@@ -123,7 +123,7 @@ then they are removed from `Core/Comms.lua` users and from `docs/DATA.md`.
 Needs a second player on this build.
 
 - Two accounts, both sharing: loot different mobs, wait for a hello round (up to ten minutes), compare
-  `/dt db` hashes.
+  `/dawn db` hashes.
 - A fresh install beside a filled one: time until the hashes agree.
 - Then build what the measurements ask for:
   - (done in 0.46.0, in the fake guild: one transfer served by several members at once, no chunk asked for
@@ -140,7 +140,7 @@ Needs a second player on this build.
     row and holds it until it next meets a referee); and for counters, bounds per origin and a way to leave an
     origin out;
   - a hello sooner after a transfer ends, so the next member does not wait ten minutes.
-- Done when: a new member's store fills from the guild without anyone doing anything, and `/dt sync` shows what
+- Done when: a new member's store fills from the guild without anyone doing anything, and `/dawn sync` shows what
   it cost.
 
 ### Step 6. Our numbers shown everywhere
@@ -211,5 +211,5 @@ Needs a second player on this build.
   table of the old shape.
 - Then in the game, by the owner. Green tests do not mean it works on Forever: every step says plainly what
   nobody has seen in game yet.
-- `/dt db` says what the store holds: rows, chunks, size, hash, origin, base version, recipes and bosses, the
+- `/dawn db` says what the store holds: rows, chunks, size, hash, origin, base version, recipes and bosses, the
   last loot window.

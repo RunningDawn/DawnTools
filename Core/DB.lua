@@ -553,7 +553,7 @@ function DB.Take(chunk, text)
 	return taken
 end
 
--- what is in it, for /dt db
+-- what is in it, for /dawn db
 function DB.Stats()
 	local db = Store()
 	local chunks, bytes, rows = 0, 0, 0
@@ -685,7 +685,7 @@ local function Shim()
 end
 
 -- what a tab says where there is neither
-DB.NEEDS = "Nothing to list yet. Install the QuestieDB addon (Questie itself is not needed), or share the game database (/dt db) and a guildmate who has it fills yours."
+DB.NEEDS = "Nothing to list yet. Install the QuestieDB addon (Questie itself is not needed), or share the game database (/dawn db) and a guildmate who has it fills yours."
 
 local holds = { stamp = -1 } -- does the store hold things at all
 function DB.Lib()
@@ -807,7 +807,7 @@ function DB.Raise(what, id, n, items)
 end
 
 -- the loot window is open
--- (DB.lootSeen, DB.lootSaid: how many loot windows this session, and what became of the last: for /dt db, as
+-- (DB.lootSeen, DB.lootSaid: how many loot windows this session, and what became of the last: for /dawn db, as
 -- nobody has seen yet what this server's loot window tells an addon)
 DB.lootSeen, DB.lootSaid, DB.lootCounted, DB.lootEmpty = 0, "none yet", 0, 0
 function DB.Loot()
@@ -886,9 +886,9 @@ end
 -- Measuring (phase 2 of docs/DATA.md: goes when the numbers are in)
 ---------------------------------------------------------------------------
 -- Two things nobody knows yet and the store and its sync are sized by:
---   what a saved file of 60,000 rows costs at login and in memory    /dt db bench make, /reload, /dt db bench read
---   how many addon whispers the server lets through                   /dt db bench send [count] [name], and on
---                                                                     the other character /dt db bench got
+--   what a saved file of 60,000 rows costs at login and in memory    /dawn db bench make, /reload, /dawn db bench read
+--   how many addon whispers the server lets through                   /dawn db bench send [count] [name], and on
+--                                                                     the other character /dawn db bench got
 -- ponytail: a test, not a feature. Nothing of it runs unless typed.
 
 local PREFIX = "DAWNB"
@@ -913,12 +913,12 @@ local function Make()
 		rows, bytes = rows + #lines, bytes + #chunks[c]
 	end
 	DawnToolsDB.dbBench = chunks
-	DT:Print("db bench: %d rows in %d chunks, %.1f MB of text, %.1f MB of memory. Now /reload (time it by hand), then /dt db bench read.", rows, #chunks, bytes / 1048576, (Memory() - before) / 1024)
+	DT:Print("db bench: %d rows in %d chunks, %.1f MB of text, %.1f MB of memory. Now /reload (time it by hand), then /dawn db bench read.", rows, #chunks, bytes / 1048576, (Memory() - before) / 1024)
 end
 
 local function Read()
 	local chunks = DawnToolsDB.dbBench
-	if type(chunks) ~= "table" then return DT:Print("db bench: nothing made yet (/dt db bench make).") end
+	if type(chunks) ~= "table" then return DT:Print("db bench: nothing made yet (/dawn db bench make).") end
 	local t0, rows = debugprofilestop and debugprofilestop() or 0, 0
 	for _, chunk in ipairs(chunks) do
 		for line in chunk:gmatch("[^\n]+") do
@@ -947,7 +947,7 @@ end
 local Send
 local function Probe(count, unit)
 	local tries = Addresses(unit)
-	if #tries == 0 or not ChatThrottleLib then return DT:Print("db bench: no name to whisper to: /dt db bench send 200 Name") end
+	if #tries == 0 or not ChatThrottleLib then return DT:Print("db bench: no name to whisper to: /dawn db bench send 200 Name") end
 	probes = {}
 	for _, name in ipairs(tries) do
 		ChatThrottleLib:SendAddonMessage("BULK", PREFIX, "probe;" .. name, "WHISPER", name)
@@ -977,11 +977,11 @@ function Send(count, name)
 		ChatThrottleLib:SendAddonMessage("BULK", PREFIX, ("%d/%d;%s"):format(i, count, body), "WHISPER", name, nil, function()
 			sent = sent + 1
 			if sent == count then
-				DT:Print("db bench: %d whispers of %d bytes handed to the game in %.0f s (%.0f bytes a second). On %s: /dt db bench got", count, #body + 10, GetTime() - t0, count * (#body + 10) / math.max(0.1, GetTime() - t0), name)
+				DT:Print("db bench: %d whispers of %d bytes handed to the game in %.0f s (%.0f bytes a second). On %s: /dawn db bench got", count, #body + 10, GetTime() - t0, count * (#body + 10) / math.max(0.1, GetTime() - t0), name)
 			end
 		end)
 	end
-	DT:Print("db bench: %d whispers to %s queued. Then /dt db bench got (on that character). If none arrive, try the name with its surname.", count, name)
+	DT:Print("db bench: %d whispers to %s queued. Then /dawn db bench got (on that character). If none arrive, try the name with its surname.", count, name)
 end
 
 local function Got()
@@ -994,7 +994,7 @@ end
 function DB.Slash(rest)
 	if (rest or ""):match("^%s*sync%s*$") then
 		local n = DT.DBSync and DT.DBSync.Now()
-		if n == nil then return DT:Print("db sync: sharing is off (/dt settings).") end
+		if n == nil then return DT:Print("db sync: sharing is off (/dawn settings).") end
 		return DT:Print("db sync: a hello sent; asked %d sharing member%s for their game database list now. Settings, Data Sync shows how it goes.", n, n == 1 and "" or "s")
 	end
 	local cmd, a, b = (rest or ""):match("^%s*bench%s*(%S*)%s*(%d*)%s*(.-)%s*$")
@@ -1017,7 +1017,7 @@ function DB.Slash(rest)
 		if (DB.refused or 0) > 0 then DT:Print("db: %d rows offered by guild members were not taken: they did not add up to what their source should give.", DB.refused) end
 		if (DB.repaired or 0) > 0 then DT:Print("db: %d rows that came from the guild were wrong by this machine's own source, and were put right.", DB.repaired) end
 		DT:Print("db: %d loot windows seen since the last /reload (%d of them empty when looked at), %d corpses, chests or nodes counted; the last that held something: %s.", DB.lootSeen, DB.lootEmpty, DB.lootCounted, DB.lootSaid)
-		DT:Print("/dt db sync | bench make | read | clear | send [count] [name] | got")
+		DT:Print("/dawn db sync | bench make | read | clear | send [count] [name] | got")
 	end
 end
 

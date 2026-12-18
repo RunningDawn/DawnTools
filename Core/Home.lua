@@ -107,7 +107,7 @@ local function Build(parent)
 	H.forWhom = Text("GameFontHighlight", 76, -34, "Built for |cffffd100Running Dawn|r")
 	H.byWhom = Text("GameFontHighlight", 76, -52, "Built by |cffffd100Forgehaven|r")
 	Text("GameFontHighlightSmall", 8, -84, "|cff888888Prices, inventories and the rest stay on your own machine, except what you agreed to share with the guild\n"
-		.. "(the Share question lists all of it; the switch is on the Settings tab). /dt opens this window; the minimap button too.|r")
+		.. "(the Share question lists all of it; the switch is on the Settings tab). /dawn opens this window; the minimap button too.|r")
 	Text("GameFontNormal", 8, -128, "Where things are")
 
 	-- what changed, on the right, moved by the mouse wheel

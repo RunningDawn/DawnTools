@@ -607,7 +607,7 @@ UI:Section("general", "General", 10, function(panel)
 		end)
 	y = y - 34
 	UI.resetWindow = Button(panel, 6, y, 190, "Reset window size and place", function() UI:ResetWindow() end)
-	Text(panel, "GameFontDisableSmall", 204, y - 4, "Also: /dt reset, should the window ever be out of reach.")
+	Text(panel, "GameFontDisableSmall", 204, y - 4, "Also: /dawn reset, should the window ever be out of reach.")
 end)
 
 -- Themes
@@ -645,7 +645,7 @@ local MODULES_X, MODULE_COL_W, MODULE_ROW = 310, 135, 20
 local TAB_TEXT_W = MODULES_X - 56 - 26 - 12 -- a tab's name and its pages: this wide, then the modules begin
 UI:Section("tabs", "Tabs & Modules", 30, function(panel)
 	Text(panel, "GameFontNormal", 4, -2, "On the bar")
-	local note = Text(panel, "GameFontDisableSmall", 4, -20, "A hidden tab keeps working: /dt <name> still opens it. The arrows move a tab along the bar.")
+	local note = Text(panel, "GameFontDisableSmall", 4, -20, "A hidden tab keeps working: /dawn <name> still opens it. The arrows move a tab along the bar.")
 	note:SetWidth(MODULES_X - 16)
 	note:SetWordWrap(true)
 	-- one row per position: its tab changes as they are moved. Under a tab's name, the pages it holds; a row is
@@ -1016,7 +1016,7 @@ function Usage.Map(done)
 		done(out)
 	end)
 end
--- /dt map: the same, said in the chat
+-- /dawn map: the same, said in the chat
 function DT.MapTime()
 	Usage.Map(function(lines)
 		for _, line in ipairs(lines) do DT:Print("%s", line) end
@@ -1132,7 +1132,7 @@ function UI:Refresh()
 end
 
 ---------------------------------------------------------------------------
--- /dt selftest
+-- /dawn selftest
 ---------------------------------------------------------------------------
 -- Opens every tab with the real widgets and runs each module's own checks. Changes nothing. Errors are
 -- listed in chat instead of stopping at the first one.

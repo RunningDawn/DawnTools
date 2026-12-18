@@ -282,7 +282,7 @@ function comm:OnComm(prefix, text, distribution, sender)
 	end
 end
 
--- Sync now (the Data Sync page, /dt db sync): every wait dropped, a hello sent, and every member who shares
+-- Sync now (the Data Sync page, /dawn db sync): every wait dropped, a hello sent, and every member who shares
 -- asked for their list at once, whatever their last hello said (they may have learned something since). A pull,
 -- not a push: what comes in is still only what I asked for. A transfer under way goes on as it was.
 -- Returns how many were asked, or nil with sharing off.
@@ -347,7 +347,7 @@ DT:RegisterModule("gamedb", { -- (not "db": that key of the saved file is the st
 	onEnable = function(mod)
 		S.db = mod.db
 		LibStub("AceComm-3.0"):Embed(comm)
-		local raw = comm.OnComm -- (timed, for /dt perf)
+		local raw = comm.OnComm -- (timed, for /dawn perf)
 		comm.OnComm = function(self, ...) DT.Timed("guild: game database whisper in", raw, self, ...) end
 		comm:RegisterComm(PREFIX, "OnComm")
 		DT:On("CHAT_MSG_SYSTEM", S.Left)
@@ -355,6 +355,6 @@ DT:RegisterModule("gamedb", { -- (not "db": that key of the saved file is the st
 	end,
 })
 
--- /dt db asks too, while the question of sharing has not been answered (Core.lua: DT:AskToShare): without it
+-- /dawn db asks too, while the question of sharing has not been answered (Core.lua: DT:AskToShare): without it
 -- the tabs that list recipes, dungeons, NPCs, quests and items have nothing to list
 function S.Ask() DT:AskToShare() end

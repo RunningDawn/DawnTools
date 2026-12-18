@@ -27,7 +27,16 @@ B.LIST = {
 	{ id = "raidClass", label = "Raid frames: class colours", cvars = { { "raidFramesDisplayClassColor", "1", "0" } }, tip = "Per character." },
 	{ id = "combatText", label = "Scrolling combat text: on me, and my damage on enemies",
 		cvars = { { "enableFloatingCombatText", "1", "0" }, { "floatingCombatTextCombatDamage", "1", "0" } } },
+	-- (ticked: the spacing begins close together; the two steppers under the list change it from there)
+	-- (Forever has nameplateStackingTypes in place of the old nameplateMotion: a bit for enemies and one for friends,
+	-- which the game itself sets and reads. ponytail: both at once; a tick each if they are wanted apart)
+	{ id = "stackPlates", label = "Nameplates stack instead of overlapping", cvars = { { "nameplateMotion", "1", "0" } },
+		bits = { "nameplateStackingTypes", "NamePlateStackType" },
+		after = function(on) if on then B.Space("nameplateOverlapH", 0.5) B.Space("nameplateOverlapV", 0.6) end end },
 }
+
+-- how far stacked nameplates keep apart: { the game's setting, its words }
+B.SPACE = { { "nameplateOverlapH", "side to side" }, { "nameplateOverlapV", "up and down" } }
 
 local function Get(cvar)
 	local get = (C_CVar and C_CVar.GetCVar) or GetCVar
@@ -41,8 +50,15 @@ function B.Entry(id)
 	end
 end
 
+-- an entry's bits = { setting, the name of the game's list of its bits }: the bits, where this client has both
+local function Bits(entry)
+	local list = entry.bits and Enum and Enum[entry.bits[2]]
+	if list and C_CVar and C_CVar.GetCVarBitfield and C_CVar.SetCVarBitfield and Get(entry.bits[1]) then return list end
+end
+
 -- has the client any of its settings?
 function B.Has(entry)
+	if Bits(entry) then return true end
 	for _, c in ipairs(entry.cvars) do
 		if Get(c[1]) then return true end
 	end
@@ -51,11 +67,17 @@ end
 
 function B.On(entry)
 	local any = false
+	for _, bit in pairs(Bits(entry) or {}) do
+		local ok, on = pcall(C_CVar.GetCVarBitfield, entry.bits[1], bit)
+		if not (ok and on) then return false end
+		any = true
+	end
 	for _, c in ipairs(entry.cvars) do
 		local value = Get(c[1])
 		if value then
 			any = true
-			if value:upper() ~= c[2] then return false end
+			-- (a number is the same however the game writes it: "0.5", "0.500000")
+			if value:upper() ~= c[2] and not (tonumber(value) and tonumber(value) == tonumber(c[2])) then return false end
 		end
 	end
 	return any
@@ -71,7 +93,19 @@ function B.Set(entry, on)
 	for _, c in ipairs(entry.cvars) do
 		if set and Get(c[1]) then pcall(set, c[1], on and c[2] or c[3]) end
 	end
+	for _, bit in pairs(Bits(entry) or {}) do pcall(C_CVar.SetCVarBitfield, entry.bits[1], bit, on) end
 	if entry.after then entry.after(on) end
+	return true
+end
+
+-- a spacing set to a value (0.1 to 2, in tenths); false in a fight
+function B.Space(cvar, value)
+	if InCombatLockdown and InCombatLockdown() then
+		DT:Print("Not in combat: change the nameplate spacing after the fight.")
+		return false
+	end
+	local set = (C_CVar and C_CVar.SetCVar) or SetCVar
+	if set and Get(cvar) then pcall(set, cvar, ("%.1f"):format(math.max(0.1, math.min(2, value)))) end
 	return true
 end
 
@@ -103,6 +137,18 @@ DT.UI:Section("builtins", "Built-ins", 40, function(panel, kit)
 			box:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		end
 		boxes[entry.id] = box
+		y = y - 22
+	end
+	B.space = {}
+	for _, s in ipairs(B.SPACE) do
+		kit.Text(panel, "GameFontHighlightSmall", 30, y - 5, "Stacked nameplates, space " .. s[2])
+		local value = kit.Text(panel, "GameFontHighlight", 262, y - 4, "")
+		value:SetWidth(40)
+		value:SetJustifyH("CENTER")
+		value.Load = function(self) self:SetText(Get(s[1]) and ("%.1f"):format(tonumber(Get(s[1])) or 0) or "|cff888888-|r") end
+		kit.controls[#kit.controls + 1] = value
+		local function Step(by) return function() B.Space(s[1], (tonumber(Get(s[1])) or 0) + by) end end
+		B.space[s[1]] = { value = value, less = kit.Arrow(panel, 238, y, "-", Step(-0.1)), more = kit.Arrow(panel, 304, y, "+", Step(0.1)) }
 		y = y - 22
 	end
 end)

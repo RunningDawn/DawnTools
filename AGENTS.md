@@ -79,7 +79,7 @@ DawnTools is **GPL-3.0-or-later** (`LICENSE`). New files are under it too.
 
 - Registering `COMBAT_LOG_EVENT*` gets an addon blocked. `Modules/Combat.lua` uses `PARTY_KILL`, `PLAYER_DEAD`, the honor chat line and `C_DeathRecap` instead. Do not use `C_CombatLogInternal`.
 - Values may be "secret" in combat: test with `issecretvalue` before comparing or storing (see `Plain()` in `Combat.lua`).
-- Guild addon messages are rate-limited and a heavy sender may be dropped by the server. Everything goes through `Core/Comms.lua` (AceComm + ChatThrottleLib); nothing is sent in combat, nor in instances unless the player allows it. `/dt sync` shows the counters.
+- Guild addon messages are rate-limited and a heavy sender may be dropped by the server. Everything goes through `Core/Comms.lua` (AceComm + ChatThrottleLib); nothing is sent in combat, nor in instances unless the player allows it. `/dawn sync` shows the counters.
 - Character names have two words ("First Surname").
 - Secure buttons and macros cannot change in combat (`Tools/Tracker.lua` waits for its end).
 
@@ -87,5 +87,5 @@ DawnTools is **GPL-3.0-or-later** (`LICENSE`). New files are under it too.
 
 - The least code that works; reuse what is in `Core/` before writing new helpers.
 - A deliberate shortcut gets a `-- ponytail:` comment naming its limit and what would replace it.
-- Guard every game function that may be missing (`X and X(...)`); `/dt probe` lists what Forever has.
+- Guard every game function that may be missing (`X and X(...)`); `/dawn probe` lists what Forever has.
 - Player-facing text is plain English, short.

@@ -35,8 +35,8 @@
 - **Settings in sections (`UI.lua`).** The Settings tab lists sections down the left: General, Profiles, Tabs & Modules, and one for every module with switches of its own (`UI:Section(id, title, order, build)`).
 - **Profiles (`Profiles.lua`).** A profile holds how the addon is set up (settings, tabs and modules, the window, and per module what it names in `profile = { ... }`: positions, sizes, filters) and nothing that was collected. Every character uses "Default" until one is picked for it; switching reloads the interface. Export and import as text: an own writer and reader (text, numbers, yes/no, tables) packed with LibDeflate; reading runs no code, checks shape, size and depth, and keeps only keys a profile may hold. Local only.
 - **Background reading (`Core.lua`, `DT:Background`).** NPCs and quests (items later) are read from QuestieDB a few seconds after login, about 2 ms a frame, not in combat, so their tabs open at once. General setting, on by default.
-- **Places on the tab bar.** Some tabs stand together under one: Fish and Food under **Craft**, NPC and Quests under **World**. A module puts its tab under a place with `tab.under = "world"`; the place is the button on the bar and shows a row of its sub-tabs (`UI.lua`, PLACES). `/dt npc` and the like open the place on that sub-tab; the last sub-tab used is remembered. Hiding and ordering on the Settings tab go by what is on the bar.
-- **Tools tab (`Tools.lua`).** A top tab in a group of its own (behind a second separator, after Combat) holding sub-tabs: small tools that are not worth a whole tab. A module adds one with `DT:RegisterTool({ id, title, order, create, onShow })` from its `onEnable`. `/dt <tool id>` opens it.
+- **Places on the tab bar.** Some tabs stand together under one: Fish and Food under **Craft**, NPC and Quests under **World**. A module puts its tab under a place with `tab.under = "world"`; the place is the button on the bar and shows a row of its sub-tabs (`UI.lua`, PLACES). `/dawn npc` and the like open the place on that sub-tab; the last sub-tab used is remembered. Hiding and ordering on the Settings tab go by what is on the bar.
+- **Tools tab (`Tools.lua`).** A top tab in a group of its own (behind a second separator, after Combat) holding sub-tabs: small tools that are not worth a whole tab. A module adds one with `DT:RegisterTool({ id, title, order, create, onShow })` from its `onEnable`. `/dawn <tool id>` opens it.
 - **Range module (`Range.lua`), the first tool.** The estimated distance to target and focus as numbers on screen (a band, "8 - 10" or "40+": the game gives no exact distance), coloured by band, above the unit frames' portraits or dragged anywhere, lockable, font size 8-32. Local only. The range checks are the library **LibRangeCheck-3.0** (MIT, The WoWUIDev Community), embedded unchanged in `Libs/` with its licence file, as the Ace libraries are: an MIT library used as a library, not code copied from an all-rights-reserved addon, so the "copy no code" principle is untouched. On top of the library, every ranged spell in the character's own spellbook is asked "in range?" too (its real range now, talents counted), which narrows the bands and keeps them narrow in combat; "My range" colours the number green inside a chosen distance and red beyond; members of the own group outdoors get the exact distance from their positions. The band limits and colours follow RangeDisplay's defaults (that addon declares itself public domain).
 - **MP5 module (`Mp5.lua`), a tool.** The five-second rule as a small indicator: after a spell that costs mana, a five-second countdown (held while such a spell is channelled), then nothing. Counted from the player's own casts: Forever has no two-second mana ticks and hides mana from addons in combat, so nothing is measured. Four looks from a dropdown (a spark over the game's own mana bar, falling back to the bar where that is not there; a thin bar; a small clock; a number), movable, resizable, lockable. Off until switched on. Local only.
 - **Tracker module (`Tracker.lua`), a tool.** A small secure button holding a name: a click runs one macro (clear target, `/tar <name>`, ping or raid-icon it if it is there and alive, else put the old target back). Right-click sets the name, Shift-drag moves it, it is as wide as its text and grows from the left, the centre or the right. Changes made in combat wait for its end (the game's rule for secure buttons). Off until switched on. Local only.
@@ -54,9 +54,9 @@
 - **Combat module** (`Combat.lua`, tab "Combat", `/dtcombat`), local only. Reads the combat log. *Who killed me*: for each death the time, place (zone, sub-zone, map coordinates), the killer (source of the last hit in the 10 seconds before; players in red), what with and for how much, and who else hit me in that time with their damage. *Who did I kill*: whatever died within 10 seconds of my hitting it, with whether the killing blow was mine. Sortable, searchable, "Players only" box. 500 entries per list. *Recap*: a click on a row opens a small window with the damage behind it, totalled by ability (hits, criticals, biggest, share) and listed hit by hit with the seconds before the death; for a death every hit taken in those 10 seconds, for a kill my own last 30 attacks on it (what others did to it is not kept). Also in it: heals received (with overheal), what was absorbed, resisted and blocked, overkill, attacks that did not land (dodged, parried, missed, immune, ...), debuffs put on me and spells of mine that were interrupted. Only damage decides who the killer is. Laid out as a table: time (or number of hits) | spell icon | who: ability | amount | notes; damage red, heals green, absorbed/resisted/blocked blue, criticals yellow, debuffs and interrupts purple, a share bar behind each total and a red line behind the killing blow.
 - **Settings tab** sits on the right of the tab bar, apart from the working tabs.
 - **Not built:** officer/admin (§6), load-on-demand modules.
-- **Still to verify in game (Phase 0):** `/dt probe` lists which APIs and events exist on Forever; the replicate events and addon messages in instances are the unknowns. Real sync needs a second guild member.
+- **Still to verify in game (Phase 0):** `/dawn probe` lists which APIs and events exist on Forever; the replicate events and addon messages in instances are the unknowns. Real sync needs a second guild member.
 
-Tests: `cd tests && npm install && npm test`. In game: `/dt selftest`.
+Tests: `cd tests && npm install && npm test`. In game: `/dawn selftest`.
 
 ## Suite structure
 
@@ -72,12 +72,12 @@ Interface/AddOns/
 **DawnTools (core):**
 - Bundles the shared libraries (Ace3: AceAddon, AceComm, AceSerializer/LibSerialize, LibDeflate, ChatThrottleLib, AceDB, AceConfig).
 - **Guild comms layer:** one prefix `DAWN`. Each message carries `module, type, protocolVersion`. The core does HELLO/version check once for all modules, and each module registers handlers for its own message types.
-- **One main window** with a tab per module (see "Main window and tabs"). One minimap / addon compartment button. Slash commands: `/dt` (alias `/dawntools`) toggles the main window; modules are subcommands (`/dt market`) and may register a short alias (`/dtmarket`). Check at load that no other addon already owns a command; fall back to the long form if so.
+- **One main window** with a tab per module (see "Main window and tabs"). One minimap / addon compartment button. Slash commands: `/dawn` (alias `/dawntools`) toggles the main window; modules are subcommands (`/dawn market`) and may register a short alias (`/dtmarket`). Check at load that no other addon already owns a command; fall back to the long form if so.
 - **Module registry:** modules call `DawnTools:RegisterModule(name, {version, onEnable, onMessage, settings, tab})`.
 
 ### Main window and tabs
 
-**Opening it:** the DawnTools button (minimap + addon compartment) or `/dt` toggles one main window. Every module lives inside it as a tab, so there are no separate module windows.
+**Opening it:** the DawnTools button (minimap + addon compartment) or `/dawn` toggles one main window. Every module lives inside it as a tab, so there are no separate module windows.
 
 **Tabs register themselves.** A module's `tab` field is:
 ```lua
@@ -110,9 +110,9 @@ tab = {
 **Window behaviour:**
 - Remembers its size, position and last open tab.
 - Movable and resizable, closes with Esc.
-- `/dt <tabId>` opens straight to that tab (e.g. `/dt market`).
+- `/dawn <tabId>` opens straight to that tab (e.g. `/dawn market`).
 - Module aliases like `/dtmarket` just call `DawnTools:OpenTab("market")`.
-- **Shared helpers:** item name index, money formatting, time-ago formatting, debug logging (`/dt debug <module>`).
+- **Shared helpers:** item name index, money formatting, time-ago formatting, debug logging (`/dawn debug <module>`).
 
 **Module TOC:**
 ```
@@ -188,7 +188,7 @@ Storage: account-wide SavedVariables, pruned to 14 days. Cap at ~20k items, drop
 
 ## 4. Market viewer
 
-**Opening:** the "Market" tab in the DawnTools window (`/dt market`, `/dtmarket`, or the DawnTools button). Works anywhere, not only at the AH.
+**Opening:** the "Market" tab in the DawnTools window (`/dawn market`, `/dtmarket`, or the DawnTools button). Works anywhere, not only at the AH.
 
 **Search:**
 - By name, with prefix match and suggestions as you type.
@@ -229,7 +229,7 @@ Sortable by any column.
 | Sync in instances | off |
 | History length | 14 days |
 
-**Debug:** `/dt debug market` logs captures and sync traffic.
+**Debug:** `/dawn debug market` logs captures and sync traffic.
 
 **Stats panel:** items tracked, observations today, peers seen, last sync.
 
@@ -245,7 +245,7 @@ Sortable by any column.
    - Send/receive a test AceComm message between two guildies.
    - Measure throughput.
    - Check whether Forever honours `## Group` / `## Category` in the TOC.
-0.5. DawnTools core skeleton: module registry, comms layer with HELLO/version check, main window with auto-registered tabs, Settings tab with tab visibility + reordering, `/dt`, minimap button.
+0.5. DawnTools core skeleton: module registry, comms layer with HELLO/version check, main window with auto-registered tabs, Settings tab with tab visibility + reordering, `/dawn`, minimap button.
 1. DawnMarket: local capture + data model + tooltip line (solo, no sync).
 2. Market viewer (solo data).
 3. Guild sync: HELLO / REQUEST / DATA / PUSH, merge, safety filters.
@@ -256,7 +256,7 @@ Sortable by any column.
 ## Data layer (from v0.44.0)
 
 The model, sources, licences, stores, what is sent, and the phases are in `docs/DATA.md`. Built so far: `DT.DB`
-(`Core/DB.lua`), read-only, answering a first set of relations; `/dt db bench` for the measurements the store
+(`Core/DB.lua`), read-only, answering a first set of relations; `/dawn db bench` for the measurements the store
 and its sync are sized by. Built from v0.44.0: one local store of rows in chunks (`Core/DBLogic.lua`), loot of every mob and object
 counted into it, and the sixth kind of shared data ("what I discover about the game world", anonymous, own
 switch, `Core/DBSync.lua`): hashes compared, differing chunks passed by whisper. Decided, not built: the older
