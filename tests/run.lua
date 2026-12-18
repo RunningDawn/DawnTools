@@ -7454,9 +7454,16 @@ end)()
 	click(G.slots[3]); eq(G.head.text, "Shoulder", "a slot clicked: its list"); click(G.slots[1])
 	B.SetPhase("Onyxia's Lair"); Look()
 	eq(B.Phase()[2], "Pre-raid + Onyxia's Lair", "a raid ticked"); eq(List(), "9306,9305,9304,9307,9303,9302,9301", "has its drops too"); eq(B.FromRaid(9308, B.Phase()), true, "not those of a raid not ticked (Naxxramas)"); eq(B.Perm(2).rows[1], 9306, "and the set the raid's helm")
+	B.RAIDS[#B.RAIDS + 1] = "Naxxramas" -- (a raid of the old world is not offered: here it stands for a second one)
 	B.SetPhase("Naxxramas"); Look()
 	eq(B.Phase()[2], "Pre-raid + Onyxia's Lair, Naxxramas", "a second one"); eq(B.FromRaid(9308, B.Phase()), false, "and that raid's drop as well")
 	B.SetPhase("Naxxramas"); eq(B.Phase()[2], "Pre-raid + Onyxia's Lair", "clicked again: unticked")
+	B.RAIDS[#B.RAIDS] = nil
+	eq(#B.RAIDS, 3, "the raids offered: Forever's own three, none of the old world's")
+	-- PvP gear: told by the rank or the battleground standing it asks for; left out when unticked
+	eq(B.IsPvP({ req = "Requires High Warlord" }), true, "gear that asks for a rank is PvP gear"); eq(B.IsPvP({ req = "Requires Grunt" }), true, "a low rank too")
+	eq(B.IsPvP({ req = "Requires Astral Perfect Victory" }), false, "another requirement is not"); eq(B.IsPvP({ rep = "Timbermaw Hold" }), false, "nor any standing"); eq(B.IsPvP({}), false, "nor plain gear")
+	eq(B.db.settings.pvp, true, "PvP gear counts to begin with")
 	B.SetPhase("pre"); eq(B.Phase()[1], "pre", "and back to none"); eq(B.db.phase[B.me], nil, "nothing kept of it")
 	B.db.phase[B.me] = nil
 	-- the controls: a box for the level, a way back, the phase button
@@ -7468,12 +7475,15 @@ end)()
 	check(C.phase.menu.shown, "the phase button opens its list")
 	local named = {}
 	for _, row in ipairs(C.phase.menu.rows) do if row.shown and row.entry then named[#named + 1] = row.entry.text end end
-	eq(named[1], "Pre-raid only (no raids)", "the list: pre-raid, then every raid"); check(named[2]:find("Onyxia's Lair", 1, true) and named[3]:find("Mount Hyjal", 1, true) and named[5]:find("old world", 1, true), "Forever's own first, then the old world's: " .. named[5])
+	eq(named[1], "Pre-raid only (no raids)", "the list: pre-raid, then every raid"); check(named[2]:find("Onyxia's Lair", 1, true) and named[3]:find("Mount Hyjal", 1, true) and named[5]:find("PvP gear", 1, true) and named[5]:find("[x]", 1, true) and #named == 6, "Forever's own first, then the old world's: " .. named[5])
 	click(C.phase.menu.rows[2])
 	eq(B.Phase()[2], "Pre-raid + Onyxia's Lair", "one ticked from it"); eq(C.phase.label.text, "Onyxia's Lair", "and shown on the button"); eq(C.phase.menu.shown, false, "the list closes")
 	B.SetPhase("pre")
 	click(C.phase)
-	local last = C.phase.menu.rows[#B.RAIDS + 2]
+	click(C.phase.menu.rows[#B.RAIDS + 2])
+	eq(B.db.settings.pvp, false, "a click on PvP gear unticks it"); B.SetPvP(true)
+	click(C.phase)
+	local last = C.phase.menu.rows[#B.RAIDS + 3]
 	check(last.entry.text:find("Realistic", 1, true) and last.entry.text:find("[x]", 1, true), "the list ends with Realistic, ticked")
 	click(last)
 	eq(B.db.settings.realistic, false, "a click unticks it"); B.SetRealistic(true)

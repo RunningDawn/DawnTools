@@ -6,6 +6,9 @@
 local _, DT = ...
 
 DT.CHANGELOG = {
+	{ "0.68.0", "2026-12-18", {
+		"BiS: the raid list no longer offers the old world's raids (Molten Core to Naxxramas): Forever has not opened them. In their place a tick, \"PvP gear\": unticked, gear that needs a rank or a battleground standing is left out of the sets.",
+	} },
 	{ "0.67.2", "2026-12-18", {
 		"Built-ins: the nameplate tick is for enemy nameplates only now (friends' overlap), and it mends the setting an earlier version left in a state the game could not read.",
 	} },

@@ -450,6 +450,7 @@ local function Usable(it, who, later)
 	end
 	if it.rep and TheirRep(it.rep) then return false end -- (the other faction's reputation: never mine to have)
 	if (it.q or 0) >= 5 then return false end -- (a legendary, Atiesh: nobody's pre-raid, nobody's plan)
+	if B.db and B.db.settings.pvp == false and B.IsPvP(it) then return false end
 	if it.rep and Realistic() and not who.foreign and not B.RepOk(it) then return false end
 	-- (an item that asks no level of its wearer is not for any level: B.NeedLevel, below)
 	if not later and B.NeedLevel(it.id, it) > who.level then return false end
@@ -542,10 +543,40 @@ end
 
 -- At the last level, which raids count: each one ticked on its own (what a guild can do, ten, twenty or forty of
 -- them), none = pre-raid. Forever's own first (AtlasLoot's Forever list: Onyxia's Lair, Mount Hyjal, the Barrow
--- Deeps), then the old world's, which Forever has not opened. Kept per character: B.db.phase[me] = { [raid] = true }.
+-- Deeps). The old world's (Molten Core to Naxxramas) are not offered: Forever has not opened them, and their gear
+-- never counts. Kept per character: B.db.phase[me] = { [raid] = true }.
 -- ponytail: no raid sizes or dates: Forever's data does not have them. The player ticks what their guild runs.
-B.RAIDS = { "Onyxia's Lair", "Mount Hyjal", "Barrow Deeps Raid", "Molten Core", "Zul'Gurub", "Blackwing Lair", "Ruins of Ahn'Qiraj", "Temple of Ahn'Qiraj", "Naxxramas" }
-B.FOREVER_RAIDS = 3
+B.RAIDS = { "Onyxia's Lair", "Mount Hyjal", "Barrow Deeps Raid" }
+
+-- PvP gear (db.settings.pvp, a tick in the same list): gear that asks for a rank, or for a standing with a
+-- battleground's faction. Unticked, it is left out.
+-- ponytail: a rank by its English name where the game has no PVP_RANK_ texts; gear bought for honor alone, asking
+-- for neither, is not told.
+function B.IsPvP(it)
+	if not B.pvpWords then
+		local w = {}
+		for name in ("Private;Corporal;Sergeant;Master Sergeant;Sergeant Major;Knight;Knight-Lieutenant;Knight-Captain;Knight-Champion;Lieutenant Commander;Commander;Marshal;Field Marshal;Grand Marshal;"
+			.. "Scout;Grunt;Senior Sergeant;First Sergeant;Stone Guard;Blood Guard;Legionnaire;Centurion;Champion;Lieutenant General;General;Warlord;High Warlord"):gmatch("[^;]+") do
+			w[name] = true
+		end
+		for rank = 5, 18 do
+			for side = 0, 1 do
+				local name = _G["PVP_RANK_" .. rank .. "_" .. side]
+				if type(name) == "string" then w[name] = true end
+			end
+		end
+		for _, id in ipairs({ 729, 730, 889, 890, 509, 510 }) do
+			local ok, name = pcall(GetFactionInfoByID, id)
+			if ok and type(name) == "string" then w[name] = true end
+		end
+		B.pvpWords = w
+	end
+	return (it.rep and B.pvpWords[it.rep]) or (it.req and B.pvpWords[(it.req:gsub("^Requires ", ""))]) or false
+end
+function B.SetPvP(on)
+	B.db.settings.pvp, B.scroll = on and true or false, 0
+	B.Stale()
+end
 -- { id, name, raids } of what is ticked; nil below the last level
 function B.Phase()
 	if B.ViewLevel() < B.MAX_LEVEL then return nil end
@@ -1129,7 +1160,7 @@ end
 -- (mine: only what the best set of what I own and every gain hang on; not what I wear, nor what was found)
 local function Sig(s, mine)
 	local p = s.prof
-	local out = { Stamp(), p.id, s.who.level, tostring((B.Phase() or {})[1]), tostring(Realistic()), table.concat(p.hands or {}, ",") }
+	local out = { Stamp(), p.id, s.who.level, tostring((B.Phase() or {})[1]), tostring(Realistic()) .. tostring(B.db.settings.pvp), table.concat(p.hands or {}, ",") }
 	local words = {}
 	for word in pairs(p.w) do words[#words + 1] = word end
 	table.sort(words)
@@ -3899,15 +3930,15 @@ local function Build(parent)
 			local on = type(B.db.phase[B.me]) == "table" and B.db.phase[B.me] or {}
 			local out = { { value = "pre", text = "Pre-raid only (no raids)" } }
 			for i, name in ipairs(B.RAIDS) do
-				out[#out + 1] = { value = name, text = (on[name] and "|cff40ff40[x]|r " or "|cff888888[  ]|r ") .. name
-					.. (i > B.FOREVER_RAIDS and "  |cff888888old world|r" or "") }
+				out[#out + 1] = { value = name, text = (on[name] and "|cff40ff40[x]|r " or "|cff888888[  ]|r ") .. name }
 			end
+			out[#out + 1] = { value = "pvp", text = (B.db.settings.pvp ~= false and "|cff40ff40[x]|r " or "|cff888888[  ]|r ") .. "PvP gear: needs a rank or a battleground standing" }
 			out[#out + 1] = { value = "realistic", text = (Realistic() and "|cff40ff40[x]|r " or "|cff888888[  ]|r ") .. "Realistic: no gear behind a standing I lack" }
 			return out
 		end,
 		picked = function() local p = B.Phase() return p and p[1] == "pre" and "pre" or nil end,
 		pick = function(id)
-			if id == "realistic" then B.SetRealistic(not Realistic()) else B.SetPhase(id) end
+			if id == "realistic" then B.SetRealistic(not Realistic()) elseif id == "pvp" then B.SetPvP(B.db.settings.pvp == false) else B.SetPhase(id) end
 			Refresh()
 		end })
 	-- from the right edge: (phase) + box - label, the way back left of them; they slide right where there is no phase
@@ -3945,7 +3976,7 @@ DT:RegisterModule("bis", {
 	title = "BiS",
 	version = 1,
 	slash = "/dtbis",
-	defaults = { tooltip = true, roll = true, realistic = true },
+	defaults = { tooltip = true, roll = true, realistic = true, pvp = true },
 	settings = {
 		{ key = "tooltip", label = "BiS: what an item would gain over what I wear (DT: BiS)", tooltip = true },
 		{ key = "roll", label = "When an item is rolled for: the same, as a line in the chat" },
