@@ -35,7 +35,7 @@ D.Key = Key
 
 -- the raids: the old world's, and Forever's own (AtlasLoot's Forever list): a dungeon of the list, by its key, is one of them or not
 local RAIDS = {}
-for _, name in ipairs({ "Molten Core", "Onyxia's Lair", "Blackwing Lair", "Zul'Gurub", "Ruins of Ahn'Qiraj", "Temple of Ahn'Qiraj", "Ahn'Qiraj", "Naxxramas", "Mount Hyjal", "Barrow Deeps Raid", "Barrow Deeps" }) do RAIDS[Key(name)] = true end
+for _, name in ipairs({ "Molten Core", "Onyxia's Lair", "Blackwing Lair", "Zul'Gurub", "Ruins of Ahn'Qiraj", "Temple of Ahn'Qiraj", "Ahn'Qiraj", "Naxxramas", "Hyjal Summit", "Mount Hyjal", "Barrow Deeps Raid", "Barrow Deeps" }) do RAIDS[Key(name)] = true end
 function D.IsRaid(d) return d and RAIDS[d.key or Key(d.name or "")] or false end
 -- the old world's raids by the number of their zone (the name the game gives a zone is not always the raid's)
 D.RAID_AREA = { [2717] = "Molten Core", [2159] = "Onyxia's Lair", [2677] = "Blackwing Lair", [1977] = "Zul'Gurub",

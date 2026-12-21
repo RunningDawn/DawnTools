@@ -542,16 +542,19 @@ function B.SetLevel(n)
 end
 
 -- At the last level, which raids count: each one ticked on its own (what a guild can do, ten, twenty or forty of
--- them), none = pre-raid. Forever's own first (AtlasLoot's Forever list: Onyxia's Lair, Mount Hyjal, the Barrow
--- Deeps). The old world's (Molten Core to Naxxramas) are not offered: Forever has not opened them, and their gear
+-- them), none = pre-raid. Forever's own (Onyxia's Lair, Hyjal Summit, the Barrow Deeps; B.RAID_WAS: what a
+-- list or an older save calls two of them). The old world's (Molten Core to Naxxramas) are not offered: Forever has not opened them, and their gear
 -- never counts. Kept per character: B.db.phase[me] = { [raid] = true }.
 -- ponytail: no raid sizes or dates: Forever's data does not have them. The player ticks what their guild runs.
-B.RAIDS = { "Onyxia's Lair", "Mount Hyjal", "Barrow Deeps Raid" }
+B.RAIDS = { "Onyxia's Lair", "Hyjal Summit", "Barrow Deeps" }
+B.RAID_WAS = { ["Mount Hyjal"] = "Hyjal Summit", ["Barrow Deeps Raid"] = "Barrow Deeps" }
 
 -- PvP gear (db.settings.pvp, a tick in the same list): gear that asks for a rank, or for a standing with a
--- battleground's faction. Unticked, it is left out.
--- ponytail: a rank by its English name where the game has no PVP_RANK_ texts; gear bought for honor alone, asking
--- for neither, is not told.
+-- battleground's faction; what a battleground's quartermaster sells (Forever's ask no standing); and Forever's
+-- "Premier <rank>'s" sets, which ask for nothing. Unticked, it is left out.
+-- ponytail: a rank by its English name where the game has no PVP_RANK_ texts, the Premier sets by their English
+-- names; a battleground's quest rewards (the insignias) and gear bought for honor alone under another name are not told.
+B.PVP_VENDORS = { [14753] = true, [14754] = true, [15126] = true, [15127] = true, [13216] = true, [13217] = true, [13218] = true, [13219] = true }
 function B.IsPvP(it)
 	if not B.pvpWords then
 		local w = {}
@@ -571,7 +574,14 @@ function B.IsPvP(it)
 		end
 		B.pvpWords = w
 	end
-	return (it.rep and B.pvpWords[it.rep]) or (it.req and B.pvpWords[(it.req:gsub("^Requires ", ""))]) or false
+	if (it.rep and B.pvpWords[it.rep]) or (it.req and B.pvpWords[(it.req:gsub("^Requires ", ""))]) then return true end
+	local rank = type(it.name) == "string" and it.name:match("^Premier (.-)'s ")
+	if rank and B.pvpWords[rank] then return true end
+	local sold = it.id and DT.DB and DT.DB.Q and DT.DB.Q("item", it.id, "vendors")
+	for _, npc in ipairs(type(sold) == "table" and sold or {}) do
+		if B.PVP_VENDORS[npc] then return true end
+	end
+	return false
 end
 function B.SetPvP(on)
 	B.db.settings.pvp, B.scroll = on and true or false, 0
@@ -581,6 +591,9 @@ end
 function B.Phase()
 	if B.ViewLevel() < B.MAX_LEVEL then return nil end
 	local on = type(B.db.phase[B.me]) == "table" and B.db.phase[B.me] or {}
+	for was, now in pairs(B.RAID_WAS) do -- (ticked under its older name: the same raid)
+		if on[was] then on[was], on[now] = nil, true end
+	end
 	local raids = {}
 	for _, name in ipairs(B.RAIDS) do
 		if on[name] then raids[#raids + 1] = name end
@@ -604,9 +617,10 @@ end
 local function RaidOk(phase, d)
 	local Dg = DT.Dungeon
 	if not (phase and Dg and Dg.IsRaid and Dg.IsRaid(d)) or phase[3] == true then return true end
+	-- (a list may call it "Barrow Deeps Raid" or "Mount Hyjal": the same raid as "Barrow Deeps", "Hyjal Summit")
+	local function Same(key) return (key:gsub("raid$", ""):gsub("^mounthyjal$", "hyjalsummit")) end
 	for _, name in ipairs(phase[3]) do
-		-- (a list may call it "Barrow Deeps" and another "Barrow Deeps Raid": the same raid)
-		if Dg.Key(name):gsub("raid$", "") == (d.key or Dg.Key(d.name)):gsub("raid$", "") then return true end
+		if Same(Dg.Key(name)) == Same(d.key or Dg.Key(d.name)) then return true end
 	end
 	return false
 end
@@ -624,7 +638,8 @@ local function RaidOf(area)
 	if raidZone[area] == nil then
 		local Dg = DT.Dungeon
 		local ok, name = pcall(function() return RAID_AREA[area] or C_Map.GetAreaInfo(area) end)
-		local d = ok and type(name) == "string" and { name = name } or nil
+		-- (Mount Hyjal is the zone out of doors: its raid is Hyjal Summit)
+		local d = ok and type(name) == "string" and name ~= "Mount Hyjal" and { name = name } or nil
 		raidZone[area] = d and Dg and Dg.IsRaid and Dg.IsRaid(d) and d or false
 	end
 	return raidZone[area] or nil
@@ -635,20 +650,36 @@ local FROM = { { "npcDrops", "npc", "zoneID" }, { "objectDrops", "object", "zone
 function B.FromRaid(id, phase)
 	if not phase or phase[3] == true then return false end
 	local Q = DT.DB.Q
+	local function Barred(area)
+		local d = RaidOf(area)
+		return d and not RaidOk(phase, d)
+	end
+	-- a quest filed under a raid, or one a raid boss's drop starts (Nefarian's head goes to a city, its reward is
+	-- the raid's all the same), or one that follows such a quest (the head's second quest gives the reward).
+	-- ponytail: four quests back; a longer chain out of a raid is not told.
+	local function Quest(quest, left)
+		if Barred(Q("quest", quest, "zoneOrSort")) then return true end
+		local by = Q("quest", quest, "startedBy")
+		for _, item in ipairs(type(by) == "table" and type(by[3]) == "table" and by[3] or {}) do
+			local npcs = Q("item", item, "npcDrops")
+			for _, npc in ipairs(type(npcs) == "table" and npcs or {}) do
+				if Barred(Q("npc", npc, "zoneID")) then return true end
+			end
+		end
+		for _, field in ipairs(left > 0 and { "preQuestSingle", "preQuestGroup" } or {}) do
+			local before = Q("quest", quest, field)
+			for _, q in ipairs(type(before) == "table" and before or {}) do
+				if type(q) == "number" and Quest(q, left - 1) then return true end
+			end
+		end
+		return false
+	end
 	for _, from in ipairs(FROM) do
 		local list = Q("item", id, from[1])
 		for _, thing in ipairs(type(list) == "table" and list or {}) do
-			local d = RaidOf(Q(from[2], thing, from[3]))
-			if d and not RaidOk(phase, d) then return true end
-			-- (a quest a raid boss's drop starts: Nefarian's head goes to a city, its reward is the raid's all the same)
-			local by = from[2] == "quest" and Q("quest", thing, "startedBy")
-			for _, item in ipairs(type(by) == "table" and type(by[3]) == "table" and by[3] or {}) do
-				local npcs = Q("item", item, "npcDrops")
-				for _, npc in ipairs(type(npcs) == "table" and npcs or {}) do
-					d = RaidOf(Q("npc", npc, "zoneID"))
-					if d and not RaidOk(phase, d) then return true end
-				end
-			end
+			if from[2] == "quest" then
+				if Quest(thing, 4) then return true end
+			elseif Barred(Q(from[2], thing, from[3])) then return true end
 		end
 	end
 	return false
@@ -3094,16 +3125,19 @@ local function ModOf(key)
 	if mods[key] ~= nil then return mods[key] end
 	local spell, id = key:sub(1, 1) == "s", tonumber(key:sub(2))
 	if not id then return false end
-	-- What the game told once is kept in the saved file for good: these do not change, and are not asked again.
+	-- What the game told once is kept in the saved file, and stands until the game answers again: each is asked
+	-- anew once a session, as a server changes what one gives (Forever: the Arcanum of Constitution, 100 to 150).
 	-- (An item the game did not answer for in time is not kept: asked again next session.)
 	local kept = B.db.modText
 	if not kept then kept = {}; B.db.modText = kept end
-	if kept[key] ~= nil then
-		local k = kept[key]
-		mods[key] = k and { key = key, id = id, spell = spell, name = k[1], text = k[2], s = k[2] ~= "" and BL.UseStats({ k[2] }) or {} } or false
-		return mods[key]
-	end
 	local name, lines = B.ReadExtra(id, spell)
+	if not (name and lines) and kept[key] ~= nil then
+		modAsked[key] = modAsked[key] or Now()
+		local k = kept[key]
+		local m = k and { key = key, id = id, spell = spell, name = k[1], text = k[2], s = k[2] ~= "" and BL.UseStats({ k[2] }) or {} } or false
+		if Now() - modAsked[key] > 6 then mods[key] = m end -- (no answer: as kept, for this session)
+		return m
+	end
 	if not (name and lines) then
 		modAsked[key] = modAsked[key] or Now()
 		if spell and not name then mods[key] = false
@@ -3125,6 +3159,7 @@ local function ModOf(key)
 	return mods[key]
 end
 B.ModOf = ModOf
+function B.ModsAnew() mods, modAsked = {}, {} end -- (as at a login: for the checks)
 
 -- What one goes on, as slot words (Head, Back, Wrist, ..., Weapon, Weapon2h, Shield, Ranged): an enchant by its
 -- name ("Enchant Bracer - ..."; the ones of Data/BisExtras.lua by the slot written there), a kit by the words
@@ -3932,7 +3967,7 @@ local function Build(parent)
 			for i, name in ipairs(B.RAIDS) do
 				out[#out + 1] = { value = name, text = (on[name] and "|cff40ff40[x]|r " or "|cff888888[  ]|r ") .. name }
 			end
-			out[#out + 1] = { value = "pvp", text = (B.db.settings.pvp ~= false and "|cff40ff40[x]|r " or "|cff888888[  ]|r ") .. "PvP gear: needs a rank or a battleground standing" }
+			out[#out + 1] = { value = "pvp", text = (B.db.settings.pvp ~= false and "|cff40ff40[x]|r " or "|cff888888[  ]|r ") .. "PvP gear: ranks, battlegrounds, the Premier sets" }
 			out[#out + 1] = { value = "realistic", text = (Realistic() and "|cff40ff40[x]|r " or "|cff888888[  ]|r ") .. "Realistic: no gear behind a standing I lack" }
 			return out
 		end,

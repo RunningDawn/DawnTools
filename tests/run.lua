@@ -362,6 +362,13 @@ do
 	eq(U("Permanently enchant bracers to increase Strength by 9.").str, 9, "an enchant")
 	eq(U("Permanently enchant chest armor to increase all stats by 4.").int, 4, "all stats")
 	eq(U("Permanently enchant a cloak to give 70 additional armor.").armor, 70, "cloak armor")
+	-- (Forever's wordings)
+	eq(U("Permanently enchant a necklace to increase defense skill by 5.").def, 5, "a necklace's defense")
+	local kit = U("Permanently increase the Defense Skill by 4 and the Stamina value by 10 of an item worn on the chest, legs, hands, or feet. Only usable on items level 45 and above.")
+	check(kit.def == 4 and kit.sta == 10, "a kit's defense and stamina")
+	eq(U("Permanently adds 150 hit points to a leg or head slot item. Does not stack with other enchantments for the selected equipment slot.").sta, 15, "an arcanum's health")
+	eq(U("Attaches a permanent scope to a bow, gun, or crossbow that increases its critical strike chance by 2%.").crit, 2, "a scope's crit")
+	eq(U("Attaches a permanent scope to a bow or gun that increases its chance to hit by 3%.").hit, 3, "a scope's hit")
 	eq(next(U("Permanently enchant a melee weapon to often heal for 75 to 125 and increase Strength by 100 for 15 sec when attacking in melee.")), nil, "a proc counts nothing")
 	local best = BL.BestExtras({ { id = 1, group = "food", s = { sta = 25 } }, { id = 2, group = "food", s = { agi = 10 } }, { id = 3, group = "spell", s = { sp = 35 } } },
 		{ w = { sta = 1, agi = 0.5 } })
@@ -2129,7 +2136,11 @@ click(section("All items"))
 		V1.combat = true
 		click(sp.more)
 		eq(cvars.nameplateOverlapH, "0.1", "not in a fight")
+		eq(e.DawnToolsDB.plateSpace and e.DawnToolsDB.plateSpace.nameplateOverlapH, "0.1", "a spacing set is kept in the saved file")
+		cvars.nameplateOverlapH = "0.800000" -- (the game forgot it at a login)
+		Bi.Keep(); eq(cvars.nameplateOverlapH, "0.800000", "in a fight it is left")
 		V1.combat = false
+		Bi.Keep(); eq(cvars.nameplateOverlapH, "0.1", "after it, and at a login, it is set again")
 		e.GetCVar, e.SetCVar, e.MultiActionBar_Update = nil, nil, nil
 		V1.DT.UI:ShowSection("sync")
 	end)()
@@ -6546,7 +6557,8 @@ end
 		D.Q = function(kind, id, field)
 			if kind == "item" and id == 19383 and field == "questRewards" then return { 7784 } end
 			if kind == "quest" and field == "zoneOrSort" then return 1637 end
-			if kind == "quest" and field == "startedBy" then return { nil, nil, { 19003 } } end
+			if kind == "quest" and id == 7783 and field == "startedBy" then return { nil, nil, { 19003 } } end
+			if kind == "quest" and id == 7784 and field == "preQuestSingle" then return { 7783 } end -- (the reward is the second quest's)
 			if kind == "item" and id == 19003 and field == "npcDrops" then return { 11583 } end
 			if kind == "npc" and field == "zoneID" then return 2677 end
 		end
@@ -6843,7 +6855,13 @@ end
 			got = {}
 			for _, m in ipairs(neck) do got[m.key] = m end
 			eq(#neck, 2, "for the neck: two"); check(got.i9503, "one by its Use line, whose words say necklace"); eq(got.i9504 and got.i9504.s.agi, 4, "one by its name: Forever's Enchant Necklace")
-			eq(B.db.modText.i9504 and B.db.modText.i9504[2], "Increases Agility by 4.", "what the game told is kept in the saved file: not asked again at each login")
+			eq(B.db.modText.i9504 and B.db.modText.i9504[2], "Increases Agility by 4.", "what the game told is kept in the saved file")
+			B.db.modText.i9504[2] = "Increases Agility by 3." -- (kept from before the server changed it)
+			B.ModsAnew()
+			eq(B.ModOf("i9504").s.agi, 4, "at the next login the game is asked again: what it says now counts, not what was kept"); eq(B.db.modText.i9504[2], "Increases Agility by 4.", "and is kept")
+			B.db.modText.i404040 = { "Gone Dust", "Permanently adds 5 stamina to a head slot item." }
+			eq(B.ModOf("i404040").s.sta, 5, "one the game does not answer for: as kept")
+			B.db.modText.i404040 = nil
 			X.DT.Recipes[9607] = nil
 			B.Locks = lock
 			X.DT.Recipes[9605], X.DT.Recipes[9606], e.C_TooltipInfo.GetItemByID = nil, nil, made
@@ -7463,6 +7481,17 @@ end)()
 	-- PvP gear: told by the rank or the battleground standing it asks for; left out when unticked
 	eq(B.IsPvP({ req = "Requires High Warlord" }), true, "gear that asks for a rank is PvP gear"); eq(B.IsPvP({ req = "Requires Grunt" }), true, "a low rank too")
 	eq(B.IsPvP({ req = "Requires Astral Perfect Victory" }), false, "another requirement is not"); eq(B.IsPvP({ rep = "Timbermaw Hold" }), false, "nor any standing"); eq(B.IsPvP({}), false, "nor plain gear")
+	eq(B.IsPvP({ name = "Premier Warlord's Mortarplate Armor" }), true, "Forever's Premier sets ask for nothing: PvP gear by their name"); eq(B.IsPvP({ name = "Warlord's Axe" }), false, "a drop named for a rank is not")
+	;(function()
+		local D, was = X.DT.DB, X.DT.DB.Q
+		D.Q = function(kind, id, field) if kind == "item" and id == 19510 and field == "vendors" then return { 14754 } end end
+		eq(B.IsPvP({ id = 19510 }), true, "what a battleground's quartermaster sells is PvP gear"); eq(B.IsPvP({ id = 19511 }), false, "what another sells is not")
+		D.Q = was
+		B.db.phase[B.me] = { ["Mount Hyjal"] = true }
+		local p = B.Phase()
+		eq(p and p[2] or "below the last level", "Pre-raid + Hyjal Summit", "a raid ticked under its older name stays ticked")
+		B.db.phase[B.me] = nil
+	end)()
 	eq(B.db.settings.pvp, true, "PvP gear counts to begin with")
 	B.SetPhase("pre"); eq(B.Phase()[1], "pre", "and back to none"); eq(B.db.phase[B.me], nil, "nothing kept of it")
 	B.db.phase[B.me] = nil
@@ -7475,7 +7504,7 @@ end)()
 	check(C.phase.menu.shown, "the phase button opens its list")
 	local named = {}
 	for _, row in ipairs(C.phase.menu.rows) do if row.shown and row.entry then named[#named + 1] = row.entry.text end end
-	eq(named[1], "Pre-raid only (no raids)", "the list: pre-raid, then every raid"); check(named[2]:find("Onyxia's Lair", 1, true) and named[3]:find("Mount Hyjal", 1, true) and named[5]:find("PvP gear", 1, true) and named[5]:find("[x]", 1, true) and #named == 6, "Forever's own first, then the old world's: " .. named[5])
+	eq(named[1], "Pre-raid only (no raids)", "the list: pre-raid, then every raid"); check(named[2]:find("Onyxia's Lair", 1, true) and named[3]:find("Hyjal Summit", 1, true) and named[4]:find("Barrow Deeps", 1, true) and not named[4]:find("Raid", 1, true) and named[5]:find("PvP gear", 1, true) and named[5]:find("[x]", 1, true) and #named == 6, "Forever's own first, then the old world's: " .. named[5])
 	click(C.phase.menu.rows[2])
 	eq(B.Phase()[2], "Pre-raid + Onyxia's Lair", "one ticked from it"); eq(C.phase.label.text, "Onyxia's Lair", "and shown on the button"); eq(C.phase.menu.shown, false, "the list closes")
 	B.SetPhase("pre")
@@ -7566,6 +7595,11 @@ end)()
 		local s = BL.Enchant({ "Enchanted: Ranged Attack Power +24/Stamina +10/Hit +1%", "+4 All Stats", "Defense +7" })
 		check(s.rap == 24 and s.sta == 14 and s.hit == 1 and s.shit == 1 and s.def == 7 and s.agi == 4, "an enchant's line in either order, several in one, all stats")
 		eq(BL.Enchant({ "+20 Hit" }).hit, 2, "a number without a percent sign is rating")
+		for _, line in ipairs({ "+10 Stamina and +4 Defense", "Reinforced (+10 Stamina and +4 Defense Skill)", "+4 Defense Skill / +10 Stamina", "Defense Skill +4, Stamina +10", "+4 Defense Skill & +10 Stamina" }) do
+			local k = BL.Enchant({ line })
+			check(k.def == 4 and k.sta == 10, "an armor kit on worn gear, however it is worded: " .. line)
+		end
+		eq(BL.Enchant({ "+30 Healing and Spell Damage" }).sp, 30, "one stat whose name has an and in it stays one")
 		local worn, tip, was = e.GetInventoryItemLink, e.C_TooltipInfo, B.WornDefense()
 		local at, id, wore = 1, 99601, e.GetInventoryItemID
 		e.GetInventoryItemID = function(_, slot) return slot == at and id or nil end

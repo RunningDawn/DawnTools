@@ -36,6 +36,7 @@ DT.BisExtras = {
 	kits = {
 		11622, 11642, 11643, 11644, -- Lesser Arcanum of Rumination, Constitution, Tenacity, Resilience
 		11645, 11646, 11647, 11648, 11649, -- Lesser Arcanum of Voracity (one for each attribute)
-		18329, 18330, 18331, -- Arcanum of Rapidity, Focus, Protection
+		18329, 18330, 18331, 282707, -- Arcanum of Rapidity, Focus, Protection, Binding (Forever's own)
+		18169, 18170, 18171, 18172, 18173, 18182, -- Flame, Frost, Arcane, Nature, Shadow, Chromatic Mantle of the Dawn (shoulders)
 	},
 }

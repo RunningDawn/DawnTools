@@ -139,25 +139,32 @@ end
 -- an item's own line. A number without "%" for a stat counted in rating is rating.
 -- ponytail: by the enchant's words, so one whose name lies about its number reads wrong: a list by enchant
 -- number for those, when one is found.
-local ENCH = { defense = "def", stamina = "sta", strength = "str", agility = "agi", intellect = "int", spirit = "spi", armor = "armor",
+local ENCH = { defense = "def", ["defense skill"] = "def", ["reinforced armor"] = "armor", stamina = "sta", strength = "str", agility = "agi", intellect = "int", spirit = "spi", armor = "armor",
 	hit = "hit", ["spell hit"] = "shit", ["critical strike"] = "crit", crit = "crit", haste = "haste", dodge = "dodge", parry = "parry",
 	expertise = "exp", ["block value"] = "bv", ["attack power"] = "ap", ["ranged attack power"] = "rap", ["spell damage"] = "sp",
 	healing = "heal", ["spell power"] = { "sp", "heal" }, ["healing and spell damage"] = { "sp", "heal" },
 	["all stats"] = { "str", "agi", "sta", "int", "spi" } }
 function BL.Enchant(lines)
 	local s = {}
+	-- one "+N word" or "word +N": true when it was read
+	local function Take(part)
+		part = part:gsub("^%s+", ""):gsub("[%s%.]+$", "")
+		local n, pct, word = part:match("^%+" .. NUM .. "(%%?) (.+)$")
+		if not n then word, n, pct = part:match("^(.-) %+" .. NUM .. "(%%?)$") end
+		local to = word and ENCH[word]
+		for _, w in ipairs(type(to) == "table" and to or { to }) do
+			s[w] = (s[w] or 0) + tonumber(n) / (pct == "" and BL.RATING[w] or 1)
+		end
+		return to ~= nil
+	end
 	for _, line in ipairs(lines or {}) do
-		for part in tostring(line):lower():gsub("^enchanted: ", ""):gmatch("[^/]+") do
-			part = part:gsub("^%s+", ""):gsub("[%s%.]+$", "")
-			local n, pct, word = part:match("^%+" .. NUM .. "(%%?) (.+)$")
-			if not n then word, n, pct = part:match("^(.-) %+" .. NUM .. "(%%?)$") end
-			local to = word and ENCH[word]
-			if to then
-				for _, w in ipairs(type(to) == "table" and to or { to }) do
-					s[w] = (s[w] or 0) + tonumber(n) / (pct == "" and BL.RATING[w] or 1)
-				end
-			else
-				BL.Add(s, BL.Stats(nil, { part }))
+		-- (a kit: "Reinforced (+10 Stamina and +4 Defense Skill)")
+		for part in tostring(line):lower():gsub("^enchanted: ", ""):gsub("^reinforced %((.*)%)$", "%1"):gmatch("[^/]+") do
+			if not Take(part) then
+				-- (two in one: "+10 Stamina and +4 Defense", "+4 Defense, +10 Stamina")
+				local any
+				for bit in part:gsub(" and ", ","):gsub("&", ","):gmatch("[^,]+") do any = Take(bit) or any end
+				if not any then BL.Add(s, BL.Stats(nil, { part })) end
 			end
 		end
 	end
@@ -172,13 +179,13 @@ local PRIMARY = { strength = "str", agility = "agi", stamina = "sta", intellect 
 local EXTRA = {
 	{ "armor[%a ,]* by " .. NUM, "armor" }, { "%+" .. NUM .. " armor", "armor" }, { NUM .. " additional armor", "armor" }, { "adds " .. NUM .. " armor", "armor" },
 	{ "maximum health by " .. NUM, "hp" }, { "%+" .. NUM .. " health", "hp" }, { "adds " .. NUM .. " health", "hp" }, { "adds " .. NUM .. " hit points", "hp" },
-	{ "critical hit by " .. NUM .. "%%", "crit" }, { NUM .. "%% critical strike chance", "crit" },
+	{ "critical hit by " .. NUM .. "%%", "crit" }, { "critical strike chance by " .. NUM .. "%%", "crit" }, { "chance to hit by " .. NUM .. "%%", "hit" }, { NUM .. "%% critical strike chance", "crit" },
 	{ "healing[%a ]* by up to " .. NUM, "heal" }, { "up to " .. NUM .. " points of healing", "heal" },
 	{ "spell damage by up to " .. NUM, "sp" }, { "damage[%a ]* by up to " .. NUM, "sp" }, { "up to " .. NUM .. " points of damage", "sp" }, { "up to " .. NUM .. " damage to spells", "sp" },
 	-- (one "spell power": damage and healing both, as on an item)
 	{ NUM .. " to spell power", "sp", "heal" }, { NUM .. " spell power", "sp", "heal" }, { NUM .. " to your healing and damage", "sp", "heal" },
 	{ NUM .. " mana per 5 sec", "mp5" }, { NUM .. " mana every 5", "mp5" }, { "mana regen[%a ]* by " .. NUM, "mp5" },
-	{ "%+" .. NUM .. " defense", "def" }, { "defense skill of the wearer is increased by " .. NUM, "def" },
+	{ "%+" .. NUM .. " defense", "def" }, { "defense skill by " .. NUM, "def" }, { "defense skill of the wearer is increased by " .. NUM, "def" },
 	{ NUM .. "%% dodge", "dodge" }, { NUM .. "%% chance to dodge", "dodge" }, { NUM .. "%% chance to block", "block" },
 	{ NUM .. "%% haste", "haste" }, { NUM .. "%% attack and casting speed", "haste" },
 	schools = { "arcane", "fire", "frost", "nature", "shadow", "holy" },

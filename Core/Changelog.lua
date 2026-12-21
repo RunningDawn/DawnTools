@@ -6,6 +6,17 @@
 local _, DT = ...
 
 DT.CHANGELOG = {
+	{ "0.68.2", "2026-12-21", {
+		"Built-ins: the two nameplate spacings stay as you set them. The game forgets them at a login; they are kept and set again. (Set them once more after this update.)",
+	} },
+	{ "0.68.1", "2026-12-19", {
+		"BiS: the raids are named as the game names them: Hyjal Summit and Barrow Deeps (one you had ticked stays ticked). Gear from the zone Mount Hyjal is no longer taken for the raid's.",
+		"BiS: a reward of the second quest of a raid boss's head (Master Dragonslayer's Medallion, from Blackwing Lair) is the raid's, and left out.",
+		"BiS, Simulate: what an enchant or arcanum gives is read from the game again at each login, so a change on the server shows (the Lesser Arcanum of Constitution: 150 health, was 100). The Arcanum of Binding and the Mantles of the Dawn (shoulders) are offered too.",
+		"Stats: an armor kit on worn gear that gives two things (the Wild Leather Armor Kit: stamina and defense) is read whole.",
+		"BiS: counted now: the defense of the necklace enchant and of the Wild Leather Armor Kit, a scope's crit and hit.",
+		"BiS: the PvP gear tick also covers what the battleground quartermasters sell (Warsong Gulch, Alterac Valley, Arathi Basin) and the Premier sets.",
+	} },
 	{ "0.68.0", "2026-12-18", {
 		"BiS: the raid list no longer offers the old world's raids (Molten Core to Naxxramas): Forever has not opened them. In their place a tick, \"PvP gear\": unticked, gear that needs a rank or a battleground standing is left out of the sets.",
 	} },

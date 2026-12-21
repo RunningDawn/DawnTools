@@ -107,16 +107,35 @@ function B.Set(entry, on)
 	return true
 end
 
--- a spacing set to a value (0.1 to 2, in tenths); false in a fight
+-- a spacing set to a value (0.1 to 2, in tenths); false in a fight.
+-- The game forgets these two at a login, so what was set is kept here (DawnToolsDB.plateSpace) and set again
+-- (B.Keep): the one thing of this page that is saved.
 function B.Space(cvar, value)
 	if InCombatLockdown and InCombatLockdown() then
 		DT:Print("Not in combat: change the nameplate spacing after the fight.")
 		return false
 	end
 	local set = (C_CVar and C_CVar.SetCVar) or SetCVar
-	if set and Get(cvar) then pcall(set, cvar, ("%.1f"):format(math.max(0.1, math.min(2, value)))) end
+	if set and Get(cvar) then
+		value = ("%.1f"):format(math.max(0.1, math.min(2, value)))
+		pcall(set, cvar, value)
+		if DawnToolsDB then
+			DawnToolsDB.plateSpace = DawnToolsDB.plateSpace or {}
+			DawnToolsDB.plateSpace[cvar] = value
+		end
+	end
 	return true
 end
+-- the spacings kept, set again where the game has them otherwise (in a fight: after it)
+function B.Keep()
+	if InCombatLockdown and InCombatLockdown() then return end
+	local set = (C_CVar and C_CVar.SetCVar) or SetCVar
+	for cvar, value in pairs(DawnToolsDB and DawnToolsDB.plateSpace or {}) do
+		if set and tonumber(Get(cvar)) and tonumber(Get(cvar)) ~= tonumber(value) then pcall(set, cvar, value) end
+	end
+end
+DT:On("PLAYER_ENTERING_WORLD", B.Keep)
+DT:On("PLAYER_REGEN_ENABLED", B.Keep)
 
 local boxes = {}
 B.boxes = boxes
