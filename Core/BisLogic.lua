@@ -5,7 +5,7 @@
 -- Stats go by short words. Those the game counts in "rating" are kept in what the rating buys (hit, crit,
 -- haste, expertise, dodge, parry and block in percent; defense in skill points), so a cap reads as on the
 -- character sheet: hit 8, exp 6.5, def 440.
---   str agi sta int spi armor dps ap rap fap (in cat and bear form) sp heal mp5 spen arp bv def hit shit crit scrit
+--   str agi sta int spi armor dps ap rap fap (in cat and bear form) sp heal mp5 hp5 spen arp bv def hit shit crit scrit
 --   haste exp dodge parry block, and sp_shadow, sp_fire, ... for the spell damage of one school
 --
 -- A profile is { w = { [stat] = worth of one }, caps = { [stat] = { cap = total, over = worth of one past it,
@@ -28,7 +28,7 @@ local GAME = {
 	ITEM_MOD_INTELLECT_SHORT = "int", ITEM_MOD_SPIRIT_SHORT = "spi", RESISTANCE0_NAME = "armor",
 	ITEM_MOD_DAMAGE_PER_SECOND_SHORT = "dps", ITEM_MOD_ATTACK_POWER_SHORT = "ap", ITEM_MOD_RANGED_ATTACK_POWER_SHORT = "rap",
 	ITEM_MOD_SPELL_POWER_SHORT = "sp", ITEM_MOD_SPELL_DAMAGE_DONE_SHORT = "sp", ITEM_MOD_SPELL_HEALING_DONE_SHORT = "heal",
-	ITEM_MOD_MANA_REGENERATION_SHORT = "mp5", ITEM_MOD_POWER_REGEN0_SHORT = "mp5", ITEM_MOD_SPELL_PENETRATION_SHORT = "spen",
+	ITEM_MOD_MANA_REGENERATION_SHORT = "mp5", ITEM_MOD_POWER_REGEN0_SHORT = "mp5", ITEM_MOD_HEALTH_REGEN_SHORT = "hp5", ITEM_MOD_HEALTH_REGENERATION_SHORT = "hp5", ITEM_MOD_SPELL_PENETRATION_SHORT = "spen",
 	ITEM_MOD_BLOCK_VALUE_SHORT = "bv",
 	ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = { "def" }, ITEM_MOD_HIT_RATING_SHORT = { "hit" }, ITEM_MOD_HIT_MELEE_RATING_SHORT = { "hit" },
 	ITEM_MOD_HIT_SPELL_RATING_SHORT = { "shit" }, ITEM_MOD_CRIT_RATING_SHORT = { "crit" }, ITEM_MOD_CRIT_MELEE_RATING_SHORT = { "crit" },
@@ -80,6 +80,7 @@ local TEXT = {
 	{ "healing done by spells and effects by up to " .. NUM, "heal" },
 	{ "healing power by " .. NUM, "heal" },
 	{ "restores " .. NUM .. " mana per 5 sec", "mp5" },
+	{ "restores " .. NUM .. " health per 5 sec", "hp5" }, { "restores " .. NUM .. " health every 5 sec", "hp5" },
 	{ "^%(" .. NUM .. " damage per second%)$", "dps" },
 	{ "^" .. NUM .. " armor$", "armor" },
 }

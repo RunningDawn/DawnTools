@@ -227,6 +227,7 @@ do
 		"Use: Increases defense by 50 for 10 sec.", "Equip: Increases damage done by Shadow spells and effects by up to 20.", "38 Block",
 		"Equip: Improves your chance to get a critical strike with spells by 1%.", "Equip: Increases the block value of your shield by 12.",
 		"Equip: Increases damage and healing done by magical spells and effects by up to 9.", "Equip: +30 Attack Power.", "Equip: Restores 4 mana per 5 sec." })
+	eq(BL.Stats(nil, { "Equip: Restores 3 health per 5 sec." }).hp5, 3, "health per 5 is a stat of its own")
 	eq(s.sta, 20, "the game's own numbers are taken"); eq(s.armor, 500, "armor too")
 	eq(s.hit, 1, "ten hit rating is a percent, and a stat the game gave is not read from the text again"); eq(s.crit, 2, "fourteen crit rating a percent")
 	eq(s.def, 7, "defense from its Equip line"); check(math.abs(s.exp - 1.3) < 1e-9, "expertise rating in percent")
@@ -2137,6 +2138,12 @@ click(section("All items"))
 		click(sp.more)
 		eq(cvars.nameplateOverlapH, "0.1", "not in a fight")
 		eq(e.DawnToolsDB.plateSpace and e.DawnToolsDB.plateSpace.nameplateOverlapH, "0.1", "a spacing set is kept in the saved file")
+		;(function()
+			local was = e.DawnToolsDB.plateSpace
+			e.DawnToolsDB.plateSpace, cvars.nameplateOverlapV, V1.combat = nil, "1.100000", false
+			Bi.Keep(); eq(cvars.nameplateOverlapV, "0.6", "ticked and none kept yet: close together, as ticking it begins")
+			e.DawnToolsDB.plateSpace, V1.combat = was, true
+		end)()
 		cvars.nameplateOverlapH = "0.800000" -- (the game forgot it at a login)
 		Bi.Keep(); eq(cvars.nameplateOverlapH, "0.800000", "in a fight it is left")
 		V1.combat = false
@@ -6660,8 +6667,8 @@ end
 	check(next(older.facts) == nil, "from an older one, all of it")
 	local four = { factsV = 4, armorRead = true, facts = { [1] = { loc = "INVTYPE_NECK", s = { hit = 1, crit = 2 } }, [2] = { loc = "INVTYPE_NECK", s = { hit = 1, shit = 3 } }, [3] = false } }
 	X.DT.Bis.Upgrade(four)
-	check(next(four.facts) == nil and four.factsV == 7, "from version 4 too")
-	local noArmor = { factsV = 7, facts = { [1] = { class = 4, sub = 4, s = { sta = 5 } }, [2] = { class = 4, sub = 4, s = { armor = 400 } },
+	check(next(four.facts) == nil and four.factsV == 8, "from version 4 too")
+	local noArmor = { factsV = 8, facts = { [1] = { class = 4, sub = 4, s = { sta = 5 } }, [2] = { class = 4, sub = 4, s = { armor = 400 } },
 		[3] = { class = 4, sub = 0, s = { sta = 5 } } } }
 	X.DT.Bis.Upgrade(noArmor)
 	check(noArmor.facts[1] == nil and noArmor.facts[2] and noArmor.facts[3] and noArmor.armorRead, "a plate piece read with no armor is learned anew, once")
@@ -6741,7 +6748,8 @@ end
 		local relTo, q = X.DT.DB.RelTo, X.DT.DB.Q
 		X.DT.DB.RelTo = function() return { { id = 1 }, { id = 2 } } end
 		X.DT.DB.Q = function(_, id, field) return (({ { requiredLevel = 50, questLevel = 60 }, { requiredLevel = 1, questLevel = 45 } })[id] or {})[field] end
-		eq(B.QuestLevel(424242), 40, "a quest reward: from five levels under the lowest quest that gives it, whatever the quest allows")
+		eq(B.QuestLevel(424242), 43, "a quest reward: from two levels under the lowest quest that gives it, whatever the quest allows")
+		eq(B.NeedLevel(424242, {}), 43, "an item that asks no level, a quest's reward: no sooner than its quest")
 		X.DT.DB.RelTo = function() return {} end
 		eq(B.QuestLevel(424243), 0, "no quest known for it: no level asked")
 		X.DT.DB.RelTo, X.DT.DB.Q = relTo, q

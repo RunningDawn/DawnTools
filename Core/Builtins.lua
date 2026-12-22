@@ -33,11 +33,12 @@ B.LIST = {
 	-- enemies' bit alone; friends' nameplates overlap)
 	{ id = "stackPlates", label = "Enemy nameplates stack instead of overlapping", cvars = { { "nameplateMotion", "1", "0" } },
 		bits = { "nameplateStackingTypes", "NamePlateStackType", "Enemy" },
-		after = function(on) if on then B.Space("nameplateOverlapH", 0.5) B.Space("nameplateOverlapV", 0.6) end end },
+		after = function(on) if on then for cvar, value in pairs(B.CLOSE) do B.Space(cvar, value) end end end },
 }
 
 -- how far stacked nameplates keep apart: { the game's setting, its words }
 B.SPACE = { { "nameplateOverlapH", "side to side" }, { "nameplateOverlapV", "up and down" } }
+B.CLOSE = { nameplateOverlapH = 0.5, nameplateOverlapV = 0.6 } -- (what ticking the box begins with)
 
 local function Get(cvar)
 	local get = (C_CVar and C_CVar.GetCVar) or GetCVar
@@ -126,11 +127,17 @@ function B.Space(cvar, value)
 	end
 	return true
 end
--- the spacings kept, set again where the game has them otherwise (in a fight: after it)
+-- the spacings kept, set again where the game has them otherwise (in a fight: after it). None kept yet (set
+-- before they were kept) and the box ticked: what ticking it begins with.
 function B.Keep()
 	if InCombatLockdown and InCombatLockdown() then return end
 	local set = (C_CVar and C_CVar.SetCVar) or SetCVar
-	for cvar, value in pairs(DawnToolsDB and DawnToolsDB.plateSpace or {}) do
+	local kept = DawnToolsDB and DawnToolsDB.plateSpace
+	if not kept and DawnToolsDB and B.On(B.Entry("stackPlates")) then
+		kept = { nameplateOverlapH = "0.5", nameplateOverlapV = "0.6" }
+		DawnToolsDB.plateSpace = kept
+	end
+	for cvar, value in pairs(kept or {}) do
 		if set and tonumber(Get(cvar)) and tonumber(Get(cvar)) ~= tonumber(value) then pcall(set, cvar, value) end
 	end
 end

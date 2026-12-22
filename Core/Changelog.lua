@@ -6,6 +6,15 @@
 local _, DT = ...
 
 DT.CHANGELOG = {
+	{ "0.69.1", "2026-12-21", {
+		"BiS, while leveling: a quest reward that asks no level showed up much too soon. It now counts from two levels under its quest (was five), and never sooner than gear of its item level would.",
+	} },
+	{ "0.69.0", "2026-12-21", {
+		"BiS: health per 5 is a stat now: shown on items, and with a weight of its own among the weights (0 until you give it one). The items are read again once for it.",
+	} },
+	{ "0.68.3", "2026-12-21", {
+		"Built-ins: with the nameplate box ticked and no spacing chosen since the last update, the spacings go back to 0.5 and 0.6 at a login, not the game's 0.8 and 1.1.",
+	} },
 	{ "0.68.2", "2026-12-21", {
 		"Built-ins: the two nameplate spacings stay as you set them. The game forgets them at a login; they are kept and set again. (Set them once more after this update.)",
 	} },

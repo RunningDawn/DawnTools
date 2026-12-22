@@ -23,11 +23,11 @@ local LABEL = {
 	dps = "Weapon DPS", rdps = "Ranged weapon DPS", ap = "Attack power", rap = "Ranged attack power", fap = "Feral attack power",
 	def = "Defense", dodge = "Dodge %", parry = "Parry %", block = "Block %", bv = "Block value",
 	hit = "Hit %", exp = "Expertise %", crit = "Crit %", haste = "Haste %", arp = "Armor penetration",
-	shit = "Spell hit %", scrit = "Spell crit %", sp = "Spell power", heal = "Healing", mp5 = "Mana per 5",
+	shit = "Spell hit %", scrit = "Spell crit %", sp = "Spell power", heal = "Healing", mp5 = "Mana per 5", hp5 = "Health per 5",
 	spen = "Spell penetration", sp_shadow = "Shadow damage", sp_fire = "Fire damage", sp_frost = "Frost damage",
 	sp_arcane = "Arcane damage", sp_nature = "Nature damage", sp_holy = "Holy damage",
 }
-local ORDER = { "sta", "armor", "def", "dodge", "parry", "block", "bv", "str", "agi", "ap", "rap", "fap", "dps", "rdps", "hit", "exp", "crit",
+local ORDER = { "sta", "hp5", "armor", "def", "dodge", "parry", "block", "bv", "str", "agi", "ap", "rap", "fap", "dps", "rdps", "hit", "exp", "crit",
 	"haste", "arp", "int", "spi", "sp", "heal", "mp5", "shit", "scrit", "spen", "sp_shadow", "sp_fire", "sp_frost", "sp_arcane", "sp_nature", "sp_holy" }
 B.LABEL, B.ORDER = LABEL, ORDER
 
@@ -66,7 +66,7 @@ end
 
 local partial = {} -- [id] = an item whose tooltip never came: its stats as far as the game gave them, for this session
 local items, asked, askedAt = {}, {}, {} -- [id] = { id, loc, s, name, q, lvl, class, sub, only } or false (not gear); [id] = times asked, and when last
-local FACTS = 7 --(6: the profession an item asks for is kept; 7: and any other "Requires ..." line) (the shape of what is kept in db.facts: raise it when BL.Stats counts something else, and every item is learned anew)
+local FACTS = 8 --(6: the profession an item asks for is kept; 7: and any other "Requires ..." line; 8: health per 5) (the shape of what is kept in db.facts: raise it when BL.Stats counts something else, and every item is learned anew)
 local RANGED = { INVTYPE_RANGED = true, INVTYPE_RANGEDRIGHT = true, INVTYPE_THROWN = true }
 -- the facts kept by an older version are all learned anew (the shape before 6 did not say what profession an item asks for)
 function B.Upgrade(db)
@@ -2022,14 +2022,15 @@ end
 -- game has told of that they may wear and can get: not the other faction's, not a raid's the phase leaves out.
 local otherSide, fromRaid = {}, {} -- (my side and a raid's place do not change in a session: asked once an item)
 -- The level a quest's reward can be had at: of the quests that give it, the least of what a quest asks for, and no
--- less than five under the quest's own level (the item itself often asks for no level at all).
--- ponytail: five under the quest's level is a rule of thumb for "a quest I could do"; a quest that goes with my level counts as open.
+-- less than two under the quest's own level (the item itself often asks for no level at all).
+-- ponytail: two under the quest's level is a rule of thumb for "a quest I could do" (five under was much too soon:
+-- quests that hard are not done); a quest that goes with my level counts as open.
 local questAt = {}
 function B.QuestLevel(id)
 	if questAt[id] == nil then
 		local least
 		for _, f in ipairs(DT.DB.RelTo("rewards", "item", id)) do
-			local need = math.max(tonumber(Q("quest", f.id, "requiredLevel")) or 0, (tonumber(Q("quest", f.id, "questLevel")) or 0) - 5)
+			local need = math.max(tonumber(Q("quest", f.id, "requiredLevel")) or 0, (tonumber(Q("quest", f.id, "questLevel")) or 0) - 2)
 			if not least or need < least then least = need end
 		end
 		questAt[id] = least or 0
@@ -2043,15 +2044,14 @@ function B.QuestOnly(id)
 	return e and c.kind[id] == "quest" and not (e.src.Crafted or e.src.Vendor or e.src.Drop or (DT.CraftSkill and DT.CraftSkill[id])) or false
 end
 -- The level an item is for. What it asks of its wearer; where it asks nothing (a quest's reward; Forever's second
--- dungeon set, sold for tokens: item level 55 to 65, no level asked): a quest's reward from when the earliest of
--- its quests is to be had (B.QuestLevel), whatever else gives it; one no quest gives from five under its item level.
+-- dungeon set, sold for tokens: item level 55 to 65, no level asked): from five under its item level, and a
+-- quest's reward no sooner than the earliest of its quests is to be had (B.QuestLevel), whatever else gives it.
 -- ponytail: five under the item level is how the game's own items stand to the level they ask; not a fact of the item.
 function B.NeedLevel(id, it)
 	if (it.lvl or 0) > 0 then return it.lvl end
-	if B.QuestLevel(id) > 0 then return B.QuestLevel(id) end
 	local c = Catalog()
 	local e = c and c.entry[id]
-	return BL.LevelFor(e and e.ilvl or 0, B.MAX_LEVEL)
+	return math.max(B.QuestLevel(id), BL.LevelFor(e and e.ilvl or 0, B.MAX_LEVEL))
 end
 function B.Forget() otherSide, fromRaid, questAt, B.wheres, B.srcs, B.rankKept = {}, {}, {}, {}, {}, nil end -- (Recalculate: asked anew)
 function Pool(who)
