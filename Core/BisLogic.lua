@@ -553,6 +553,31 @@ BL.TREES = {
 	DRUID = { "Balance", "Feral", "Restoration" },
 }
 
+-- Forever 1.60.1: every talent is a node of one tree, the three talent trees drawn side by side in it. The points
+-- in each, left to right, of nodes = { { x, points }, ... }: cut at the two widest gaps between the nodes' x
+-- (seen on a druid: 600 between the nodes of a tree, 2200 between trees). nil with fewer than three columns.
+function BL.TreePoints(nodes)
+	local xs, had = {}, {}
+	for _, n in ipairs(nodes) do
+		if not had[n[1]] then had[n[1]] = true xs[#xs + 1] = n[1] end
+	end
+	table.sort(xs)
+	local g1, g2 -- (after which x the widest gap comes, and the second widest)
+	for i = 1, #xs - 1 do
+		local gap = xs[i + 1] - xs[i]
+		if not g1 or gap > xs[g1 + 1] - xs[g1] then g1, g2 = i, g1
+		elseif not g2 or gap > xs[g2 + 1] - xs[g2] then g2 = i end
+	end
+	if not g2 then return nil end
+	local a, b = xs[math.min(g1, g2)], xs[math.max(g1, g2)]
+	local points = { 0, 0, 0 }
+	for _, n in ipairs(nodes) do
+		local at = n[1] <= a and 1 or n[1] <= b and 2 or 3
+		points[at] = points[at] + n[2]
+	end
+	return points
+end
+
 -- The profile id for talent points (points[tree] = spent): the tree with the most (the first of equals), and of
 -- the profiles of that class the one named for the tree ("warrior-fury"); a variant of it (threat only, melee
 -- weave, bear) is for a click. nil where no point is spent or no such profile is there.

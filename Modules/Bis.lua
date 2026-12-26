@@ -699,7 +699,23 @@ local function Points()
 			if type(spent) == "number" and not (issecretvalue and issecretvalue(spent)) then points[i], any = spent, true end
 		end
 	end
-	if not any then -- (a client that names the active spec only: its place is the tree)
+	-- Forever: no such call, the talents are traits of one tree (BL.TreePoints). Its GetSpecialization says 1 for
+	-- everybody, so it is not asked there.
+	local traits = C_ClassTalents and C_ClassTalents.GetActiveConfigID and C_Traits and C_Traits.GetConfigInfo
+	if not any and traits then
+		pcall(function()
+			local cfg, nodes = C_ClassTalents.GetActiveConfigID(), {}
+			for _, tree in ipairs(C_Traits.GetConfigInfo(cfg).treeIDs) do
+				for _, id in ipairs(C_Traits.GetTreeNodes(tree)) do
+					local node = C_Traits.GetNodeInfo(cfg, id)
+					if node and type(node.posX) == "number" then nodes[#nodes + 1] = { node.posX, node.activeRank or node.currentRank or 0 } end
+				end
+			end
+			local got = BL.TreePoints(nodes)
+			if got and got[1] + got[2] + got[3] > 0 then points, any = got, true end
+		end)
+	end
+	if not any and not traits then -- (a client that names the active spec only: its place is the tree)
 		local at = Num(GetSpecialization) or Num(C_SpecializationInfo and C_SpecializationInfo.GetSpecialization)
 		if at and at >= 1 then points[math.floor(at)] = 1 end
 	end
@@ -4021,6 +4037,10 @@ DT:RegisterModule("bis", {
 	onEnable = function(mod)
 		B.db, B.me = mod.db, UnitGUID("player")
 		B.Upgrade(B.db)
+		-- (the specs seen before 0.69.2 were the first tree for everybody: forgotten, so that no spec picked by
+		-- hand goes for a "respec" that never was; and what a test line once left in the saved file)
+		if B.db.seenV ~= 2 then B.db.seen, B.db.seenV = {}, 2 end
+		if DawnToolsDB then DawnToolsDB.dbg = nil end
 		-- (what the game never answered: asked again in a new build of the game)
 		local build = GetBuildInfo and table.concat({ GetBuildInfo() }, " ", 1, 2) or ""
 		if type(B.db.never) ~= "table" or B.db.never.build ~= build then B.db.never = { build = build } end
@@ -4048,7 +4068,7 @@ DT:RegisterModule("bis", {
 			end
 		end)
 			-- (the talents: the spec I am, unless one was picked; they may not be there yet when the tab is first looked at)
-			for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_TALENT_UPDATE", "ACTIVE_TALENT_GROUP_CHANGED" }) do
+			for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_TALENT_UPDATE", "ACTIVE_TALENT_GROUP_CHANGED", "TRAIT_CONFIG_UPDATED" }) do
 				DT:On(event, function()
 					-- (a respec to another tree: the spec picked by hand for my class goes, the new one shows)
 					B.pts = nil

@@ -6,6 +6,9 @@
 local _, DT = ...
 
 DT.CHANGELOG = {
+	{ "0.69.2", "2026-12-26", {
+		"BiS and Stats: your spec was always taken for your class's first talent tree (a restoration druid for balance, so no healing or spirit in Stats). It is now the tree your points are in. A spec you picked yourself stays.",
+	} },
 	{ "0.69.1", "2026-12-21", {
 		"BiS, while leveling: a quest reward that asks no level showed up much too soon. It now counts from two levels under its quest (was five), and never sooner than gear of its item level would.",
 	} },

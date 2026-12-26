@@ -7406,6 +7406,22 @@ end)()
 	eq(B.Raw().id, "warrior-fury", "a client that names the active spec only: its place is the tree")
 	e.GetSpecialization = nil
 	eq(B.Raw().id, "warrior-arms", "no talent function at all: the first of the class")
+	;(function()
+		-- Forever: one tree of traits, three talent trees side by side; its GetSpecialization says 1 always
+		local at = { { 1020, 0 }, { 1620, 0 }, { 2820, 1 }, { 5020, 0 }, { 6820, 2 }, { 9080, 2 }, { 10280, 5 }, { 10880, 4 } }
+		eq(table.concat(BL.TreePoints(at), " "), "1 2 11", "traits side by side: the points of each talent tree, left to right")
+		eq(BL.TreePoints({ { 1, 3 }, { 2, 1 } }), nil, "fewer than three columns: not told")
+		e.GetSpecialization = function() return 1 end
+		e.C_ClassTalents = { GetActiveConfigID = function() return 7 end }
+		e.C_Traits = { GetConfigInfo = function() return { treeIDs = { 1 } } end, GetTreeNodes = function() return { 1, 2, 3, 4, 5, 6, 7, 8 } end,
+			GetNodeInfo = function(_, id) return { posX = at[id][1], activeRank = at[id][2] } end }
+		B.pts = nil
+		eq(B.Default(), "warrior-protection", "Forever: the tree with the most points in its traits, not what GetSpecialization says")
+		e.C_Traits.GetNodeInfo = function(_, id) return { posX = at[id][1], activeRank = 0 } end
+		B.pts = nil
+		eq(B.Default(), nil, "Forever, no point spent: no spec told (not the first tree)")
+		e.GetSpecialization, e.C_ClassTalents, e.C_Traits, B.pts = nil, nil, nil, nil
+	end)()
 	e.GetTalentTabInfo = function() error("not here") end
 	eq(B.Raw().id, "warrior-arms", "a talent function that fails is no matter")
 	local ALLP = X.DT.BisProfiles
