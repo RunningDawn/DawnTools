@@ -5505,6 +5505,14 @@ do
 		check(col(1):find("Defense\n\nHit\nHit bonus\n\nAttack power\nCrit\n\nStrength\nAgility\nStamina$"), "protection: mitigation, hit against its cap, attack, the attributes it weighs: " .. col(1))
 		check(col(2):find(" / 440\n\n", 1, true) and col(2):find("\n+0.0 / 8\n", 1, true) and col(2):find("\n11\n22\n33$"), "defense and hit against their caps: " .. col(2))
 		eq(G.f.ground.shown, true, "a tank has the bar")
+		e.GetExpertisePercent = function() return 3 end
+		G.Drop(); G.f.scripts.OnUpdate(G.f, 1)
+		check(col(1):find("Hit bonus\nExpertise\n\nAttack power", 1, true) and col(2):find("\n3.0 / 6.5\n", 1, true), "a tank's expertise against its first cap, where the game tells it: " .. col(2))
+		e.GetExpertisePercent = function() return 7 end
+		G.Drop(); G.f.scripts.OnUpdate(G.f, 1)
+		check(col(2):find("\n7.0 / 14\n", 1, true), "past the first cap: against the second: " .. col(2))
+		e.GetExpertisePercent = nil
+		G.Drop(); G.f.scripts.OnUpdate(G.f, 1)
 		do -- two columns for a tank: what is taken off by the bar, the rest right of it
 			local cols, hit = {}, nil
 			for _, at in ipairs(G.f.groups) do

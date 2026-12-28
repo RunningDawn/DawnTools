@@ -26,7 +26,7 @@
 -- the groups ticked are shown in full instead. A number the client does not give is left out, line and all.
 -- ponytail: the game's own numbers as the character pane has them; not seen on Forever which of these functions
 -- it has (each is guarded). Spell power is the best school's; spell hit is what gear and talents add, as the
--- game says it. Haste, expertise and armor penetration have no line: no function known to ask. A tree with two
+-- game says it. Expertise is asked as BiS asks it (B.Sheet). Haste and armor penetration have no line: no function known to ask. A tree with two
 -- roles (Feral) is the one BiS takes it for.
 
 local _, DT = ...
@@ -46,7 +46,7 @@ G.ORDER = ORDER
 local SCHOOLS = { { 2, "Fire" }, { 3, "Nature" }, { 4, "Frost" }, { 5, "Shadow" }, { 6, "Arcane" } } -- (UnitResistance's numbers)
 local ATTR = { { "str", "Strength" }, { "agi", "Agility" }, { "sta", "Stamina" }, { "int", "Intellect" }, { "spi", "Spirit" } } -- (in UnitStat's order)
 -- the groups of lines, as they are ticked, and the lines of each; "mit" is everything above them, with the bar
-local LINES = { melee = { "hit", "ap", "crit" }, ranged = { "rap", "rcrit" }, spell = { "sp", "heal", "scrit", "shit", "mp5" }, attr = { "str", "agi", "sta", "int", "spi" } }
+local LINES = { melee = { "hit", "exp", "ap", "crit" }, ranged = { "rap", "rcrit" }, spell = { "sp", "heal", "scrit", "shit", "mp5" }, attr = { "str", "agi", "sta", "int", "spi" } }
 local GROUPS = { "mit", "melee", "ranged", "spell", "attr" }
 -- the groups a class uses, where its spec cannot be told (m melee, r ranged, s spell)
 local AUTO = { WARRIOR = "m", ROGUE = "m", HUNTER = "mr", PALADIN = "ms", SHAMAN = "ms", DRUID = "ms", MAGE = "s", WARLOCK = "s", PRIEST = "s" }
@@ -144,7 +144,7 @@ function G.Recommended0()
 		local w = p.w or {}
 		local ranged = w.rap or w.rdps
 		mit = p.role == "tank"
-		lines.hit = w.hit and true
+		lines.hit, lines.exp = w.hit and true, w.exp and true
 		lines[ranged and "rap" or "ap"] = (w.ap or w.rap or w.fap) and true
 		lines[ranged and "rcrit" or "crit"] = w.crit and true
 		lines.sp = w.sp and true
@@ -153,7 +153,7 @@ function G.Recommended0()
 		end
 		lines.heal, lines.scrit, lines.shit, lines.mp5 = w.heal and true, w.scrit and true, w.shit and true, w.mp5 and true
 		for _, key in ipairs(LINES.attr) do lines[key] = w[key] and true end
-		for key, c in pairs(p.caps or {}) do caps[key] = type(c) == "table" and c.cap or nil end
+		for key, c in pairs(p.caps or {}) do caps[key] = type(c) == "table" and c.cap or nil; caps[key .. "Top"] = type(c) == "table" and c.top or nil end
 	else
 		local ok, _, class = pcall(function() return UnitClass("player") end)
 		lines.hit = true
@@ -273,6 +273,9 @@ function G.Read(resist, want)
 	r.bv = Kept("bv", Num(GetShieldBlock))
 	local hit = (Kept("hit", Num(GetHitModifier)) or 0) + (Kept("hitRating", Num(GetCombatRatingBonus, CR_HIT_MELEE or 6)) or 0)
 	r.hit, r.hitBonus = math.min(100, 100 - math.max(0, G.Miss(vs - mine) - hit)), hit
+	-- (expertise in percent, as BiS reads it: the percent, else a quarter for each point, else what its rating gives)
+	local points = Num(GetExpertise)
+	r.exp = Kept("exp", Num(GetExpertisePercent) or (points and points * 0.25) or Num(GetCombatRatingBonus, CR_EXPERTISE or 24))
 	r.shares, r.all = G.Table(r)
 	if resist then
 		r.res = {}
@@ -338,7 +341,8 @@ local function Draw()
 	local res = {}
 	for i, school in ipairs(r.res or {}) do res[i] = { "|cffb48cff" .. school[1] .. "|r", ("-%.1f%%"):format(school[2]) } end
 	Group(res)
-	Group({ { "Hit", L.hit and Pct(r.hit) }, { "Hit bonus", L.hit and caps.hit and r.hitBonus and Of(("+%.1f"):format(r.hitBonus), caps.hit) or nil } }, true)
+	Group({ { "Hit", L.hit and Pct(r.hit) }, { "Hit bonus", L.hit and caps.hit and r.hitBonus and Of(("+%.1f"):format(r.hitBonus), caps.hit) or nil },
+		{ "Expertise", L.exp and r.exp and Of(("%.1f"):format(r.exp), caps.expTop and caps.exp and r.exp >= caps.exp and caps.expTop or caps.exp) or nil } }, true)
 	Group({ { "Attack power", L.ap and Int(r.ap) }, { "Crit", L.crit and r.crit and Pct(r.crit) } }, true)
 	Group({ { "Ranged AP", L.rap and Int(r.rap) }, { "Ranged crit", L.rcrit and r.rcrit and Pct(r.rcrit) } }, true)
 	Group({ { "Spell power", L.sp and Int(r.sp) }, { "Healing", L.heal and r.heal and (r.heal ~= r.sp or not L.sp) and Int(r.heal) or nil },
@@ -350,7 +354,7 @@ local function Draw()
 	Group(attrs, true)
 	local two = false
 	for _, g in ipairs(groups) do two = two or (plan.mit and g.side) or false end
-	local left, wide = PAD + BAR + 6, 124 - 2 * PAD -- (where a column's names begin, and how wide it is to its numbers' end)
+	local left, wide = PAD + BAR + 6, 132 - 2 * PAD -- (where a column's names begin, and how wide it is to its numbers' end)
 	local tall = { 0, 0 }
 	for i = 1, math.max(#groups, #f.groups) do
 		local g, at = groups[i], f.groups[i] or f.Group()
@@ -373,7 +377,7 @@ local function Draw()
 	f.vs:ClearAllPoints()
 	f.vs:SetPoint("BOTTOM", f, two and "BOTTOMLEFT" or "BOTTOM", two and left + wide + COLGAP + wide / 2 or 0, PAD)
 	f.tall = two and math.max(height, tall[2] + vs) or height + GAP + vs
-	f:SetSize(BAR + 130 + (two and wide + COLGAP or 0), f.tall + 2 * PAD)
+	f:SetSize(BAR + 138 + (two and wide + COLGAP or 0), f.tall + 2 * PAD)
 	f.ground:SetHeight(math.max(height, 1))
 	f.ground:SetShown(plan.mit)
 	-- the bar: from the top, in the order of the roll
@@ -452,7 +456,7 @@ end
 local function MakeFrame()
 	f = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
 	f:SetFrameStrata("HIGH")
-	f:SetSize(BAR + 126, 100)
+	f:SetSize(BAR + 134, 100)
 	-- (the tooltip's ground and border: its corners are round)
 	f:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
 		edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 } })

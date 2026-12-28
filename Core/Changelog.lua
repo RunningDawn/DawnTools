@@ -6,6 +6,12 @@
 local _, DT = ...
 
 DT.CHANGELOG = {
+	{ "0.69.4", "2026-12-28", {
+		"Stats: a tank's Expertise is shown against 6.5% (no more dodges), and from there against 14% (no more parries). The line no longer runs into its name; the pane is a little wider.",
+	} },
+	{ "0.69.3", "2026-12-27", {
+		"Stats: an Expertise line for specs that use it, against its cap.",
+	} },
 	{ "0.69.2", "2026-12-26", {
 		"BiS and Stats: your spec was always taken for your class's first talent tree (a restoration druid for balance, so no healing or spirit in Stats). It is now the tree your points are in. A spec you picked yourself stays.",
 	} },

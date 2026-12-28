@@ -2,7 +2,8 @@
 -- Defaults only: every weight and cap can be changed in game (BiS tab, Weights) and reset to these.
 -- { id, class, title, role, icon (under Interface\\Icons), note, hands = { what the hands may hold },
 --   w = { [stat] = worth of one: hit, crit, haste, exp, dodge, parry and block per 1%, the rest per point },
---   caps = { [stat] = { cap = total on the character sheet, over = worth of one past it, hard = reach it first } } }
+--   caps = { [stat] = { cap = total on the character sheet, over = worth of one past it, hard = reach it first,
+--     top = a second cap past it, shown in Stats once the first is reached (a tank's expertise: no dodges from 6.5%, no parries from 14%) } } }
 -- Changed by hand from the script's numbers (keep when it is run again):
 -- (tanks' armor stays as the script gave it: a point of armor adds health / (armor + 5755) effective health against
 --   a level 63 boss, a point of stamina 10 x (armor + 5755) / 5755: about 0.05 to 0.07 of a stamina at 60)
@@ -25,7 +26,7 @@ DT.BisProfiles = {
 		note = "Talents: Protection 0/20/31.",
 		hands = { "shield" },
 		w = { agi = 0.44, ap = 0.23, armor = 0.07, arp = 0.103, block = 5, bv = 0.53, crit = 5.24, def = 15, dodge = 12, dps = 1.84, exp = 19.3, haste = 3.51, hit = 10, parry = 12, sta = 1, str = 0.54 },
-		caps = { def = { cap = 440, over = 0.17, hard = true }, exp = { cap = 6.5, over = 0 }, hit = { cap = 8, over = 0, hard = true } } },
+		caps = { def = { cap = 440, over = 0.17, hard = true }, exp = { cap = 6.5, over = 0, top = 14 }, hit = { cap = 8, over = 0, hard = true } } },
 	{ id = "paladin-holy", class = "PALADIN", title = "Holy", role = "healer", icon = "Spell_Holy_HolyBolt",
 		hands = { "shield", "held" },
 		w = { armor = 0.01, haste = 5, heal = 1, int = 0.45, mp5 = 0.7, scrit = 7, spi = 0.15, sta = 0.1 },
@@ -34,17 +35,17 @@ DT.BisProfiles = {
 		note = "Talents: Protection 10/31/10.",
 		hands = { "shield" },
 		w = { agi = 0.71, ap = 0.262, armor = 0.07, arp = 0.056, block = 5.63, bv = 0.56, crit = 14.212, def = 15, dodge = 12, dps = 2.096, exp = 3.04, haste = 6.353, hit = 10, int = 0.044, parry = 12, scrit = 1.482, shit = 8.159, sp = 1.563, sta = 1, str = 0.623 },
-		caps = { def = { cap = 440, over = 1.51, hard = true }, exp = { cap = 6.5, over = 0 }, hit = { cap = 8, over = 0, hard = true }, shit = { cap = 17, over = 0, hard = true } } },
+		caps = { def = { cap = 440, over = 1.51, hard = true }, exp = { cap = 6.5, over = 0, top = 14 }, hit = { cap = 8, over = 0, hard = true }, shit = { cap = 17, over = 0, hard = true } } },
 	{ id = "paladin-retprot", class = "PALADIN", title = "Ret-Prot (threat only)", role = "tank", icon = "Spell_Holy_SealOfMight",
 		note = "Experimental build. Talents: Ret-prot hybrid tank 0/21/30 (Experimental); deep Retribution talents, one-hander + shield. Threat only: nothing here says what keeps a tank alive.",
 		hands = { "shield" },
 		w = { armor = 0.01, agi = 1.52, ap = 0.45, arp = 0.11, block = 3.35, crit = 28.7, def = 0.76, dps = 3.6, exp = 59.5, haste = 13.6, hit = 0, int = 3.23, parry = 0.2, scrit = 3.5, shit = 15.2, sp = 2.78, sta = 0.11, str = 1 },
-		caps = { def = { cap = 440, over = 0, hard = true }, exp = { cap = 6.5, over = 0 }, hit = { cap = 8, over = 0, hard = true }, shit = { cap = 17, over = 0, hard = true } } },
+		caps = { def = { cap = 440, over = 0, hard = true }, exp = { cap = 6.5, over = 0, top = 14 }, hit = { cap = 8, over = 0, hard = true }, shit = { cap = 17, over = 0, hard = true } } },
 	{ id = "paladin-holyprot", class = "PALADIN", title = "Holy-Prot (threat only)", role = "tank", icon = "Spell_Holy_SealOfProtection",
 		note = "Experimental build. Talents: Holy-prot hybrid tank 27/24/0 (Experimental). Threat only: nothing here says what keeps a tank alive.",
 		hands = { "shield" },
 		w = { armor = 0.01, agi = 1.55, ap = 0.42, arp = 0.09, block = 4.06, crit = 30.1, def = 0.55, dps = 3.36, exp = 58.4, haste = 14.9, hit = 0, int = 1.01, parry = 0.01, scrit = 7.98, shit = 9.9, sp = 3.99, sta = 0.15, str = 1 },
-		caps = { def = { cap = 440, over = 0, hard = true }, exp = { cap = 6.5, over = 0 }, hit = { cap = 8, over = 0, hard = true }, shit = { cap = 17, over = 0, hard = true } } },
+		caps = { def = { cap = 440, over = 0, hard = true }, exp = { cap = 6.5, over = 0, top = 14 }, hit = { cap = 8, over = 0, hard = true }, shit = { cap = 17, over = 0, hard = true } } },
 	{ id = "paladin-retribution", class = "PALADIN", title = "Retribution", role = "damage", icon = "Spell_Holy_AuraOfLight",
 		note = "Talents: Retribution 12/8/31.",
 		hands = { "2h" },
@@ -194,7 +195,7 @@ DT.BisProfiles = {
 		note = "Talents: Bear Tank 0/41/10 (page says reference now plays 9/32/10 and order may change once re-measured).",
 		hands = { "2h", "held" },
 		w = { agi = 0.43, ap = 0.218, armor = 0.07, arp = 0.087, crit = 5.07, def = 15, dodge = 12, dps = 1.745, exp = 17.71, fap = 0.218, haste = 3.57, hit = 10, sta = 1, str = 0.48 },
-		caps = { def = { cap = 440, over = 0.87 }, exp = { cap = 6.5, over = 0 }, hit = { cap = 8, over = 0, hard = true } } },
+		caps = { def = { cap = 440, over = 0.87 }, exp = { cap = 6.5, over = 0, top = 14 }, hit = { cap = 8, over = 0, hard = true } } },
 	{ id = "druid-restoration", class = "DRUID", title = "Restoration", role = "healer", icon = "Spell_Nature_HealingTouch",
 		hands = { "held", "2h" },
 		w = { armor = 0.01, haste = 3.5, heal = 1, int = 0.35, mp5 = 0.6, scrit = 3, spi = 0.45, sta = 0.1 },
