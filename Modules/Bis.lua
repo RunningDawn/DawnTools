@@ -4068,15 +4068,25 @@ DT:RegisterModule("bis", {
 			end
 		end)
 			-- (the talents: the spec I am, unless one was picked; they may not be there yet when the tab is first looked at)
-			for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_TALENT_UPDATE", "ACTIVE_TALENT_GROUP_CHANGED", "TRAIT_CONFIG_UPDATED" }) do
+			-- (a respec to another tree: the spec picked by hand for my class goes, the new one shows)
+			local function Respec()
+				B.pts = nil
+				local now, mine = B.Default(), (B.MyClass() or ""):lower() .. "-"
+				if now == B.specNow then return end -- (SPELLS_CHANGED comes often: nothing to do while the spec stays)
+				B.specNow = now
+				if now and B.db.seen[B.me] and B.db.seen[B.me] ~= now and (B.db.pick[B.me] or ""):sub(1, #mine) == mine then B.db.pick[B.me] = nil end
+				if now then B.db.seen[B.me] = now end
+				resolved = nil
+				Stale()
+				if DT.Mitigation and DT.Mitigation.Drop then DT.Mitigation.Drop() end
+			end
+			-- ponytail: which of these Forever sends at a swap of specs is not seen; SPELLS_CHANGED is the one a swap
+			-- cannot go without. The talents may be the old ones still when it comes: asked once more a second on.
+			for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_TALENT_UPDATE", "ACTIVE_TALENT_GROUP_CHANGED", "TRAIT_CONFIG_UPDATED",
+				"TRAIT_TREE_CHANGED", "ACTIVE_COMBAT_CONFIG_CHANGED", "PLAYER_SPECIALIZATION_CHANGED", "SPELLS_CHANGED" }) do
 				DT:On(event, function()
-					-- (a respec to another tree: the spec picked by hand for my class goes, the new one shows)
-					B.pts = nil
-					local now, mine = B.Default(), (B.MyClass() or ""):lower() .. "-"
-					if now and B.db.seen[B.me] and B.db.seen[B.me] ~= now and (B.db.pick[B.me] or ""):sub(1, #mine) == mine then B.db.pick[B.me] = nil end
-					if now then B.db.seen[B.me] = now end
-					resolved = nil
-					Stale()
+					Respec()
+					if C_Timer and C_Timer.After then C_Timer.After(1, Respec) end
 				end)
 			end
 			DT:On("CHARACTER_POINTS_CHANGED", function() resolved, B.pts = nil, nil end)

@@ -6,6 +6,9 @@
 local _, DT = ...
 
 DT.CHANGELOG = {
+	{ "0.69.5", "2026-12-29", {
+		"BiS and Stats: a swap of specs is noticed at once, without a reload.",
+	} },
 	{ "0.69.4", "2026-12-28", {
 		"Stats: a tank's Expertise is shown against 6.5% (no more dodges), and from there against 14% (no more parries). The line no longer runs into its name; the pane is a little wider.",
 	} },
